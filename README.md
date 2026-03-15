@@ -1,106 +1,88 @@
-# Industrial Weighing System ⚖️
+# BalanceAgentService
 
-A comprehensive solution for real-time industrial weighing, consisting of a robust Windows background service and a modern Electron-based monitoring dashboard.
+BalanceAgentService is a Windows desktop tool for industrial scale monitoring, configuration, and service management.
 
-## 🚀 Overview
+## Project Overview
 
-The **Industrial Weighing System** is designed to bridge the gap between physical industrial scales and digital processing systems. It captures weight measurements from serial/RJ45-connected scales and provides a high-performance interface for monitoring, configuration, and service management.
+- Tauri desktop application: `balance-dashboard` (React + TypeScript)
+- Rust backend commands: `src-tauri/src/commands`
+- Windows service: `BalanceAgentService.exe` (control target)
+- Simulator (optional): `ScaleSimulator/scale_simulator.py`
+- Configuration: `C:\Windows\SysWOW64\balances.ini`
 
-### System Components
+## Main Features
 
-| Component | Technology | Description |
-|-----------|------------|-------------|
-| **BalanceAgentService** | .NET (C#) | Background Windows service that handles direct serial communication and exposes a REST API. |
-| **Monitoring Dashboard** | Electron + React | Desktop application for real-time visualization, advanced configuration, and log inspection. |
+- Windows service lifecycle: install, start, stop, restart, status
+- API endpoint health and weight polling (`/api/health`, `/api/balance/reception`)
+- COM port detection for serial scales
+- Windows Event Log query (Application log, service source)
+- INI file management with privilege fallback
+- Persistent weight history and CSV export
+- Guided setup wizard (first install and configuration)
 
----
-
-## ✨ Key Features
-
-### 📊 Real-time Monitoring
-- **Live Gauge**: High-contrast, industrial-grade weight display with unit precision.
-- **Historical Chart**: 60-second rolling history of weight measurements for trend analysis.
-- **Status Indicators**: Instant visual feedback on service and scale connectivity.
-
-### 🛠️ Service Management
-- **One-Click Controls**: Start, stop, and restart the Windows service directly from the UI.
-- **Service Installer**: Integrated wizard to install/re-install the background service automatically.
-- **Auto-Elevation**: Handles UAC requests to ensure administrative tasks perform reliably.
-
-### ⚙️ Configuration & Diagnostics
-- **INI Manager**: User-friendly editor for the `balances.ini` configuration file.
-- **COM Port Detector**: Integrated scanner to identify and test active system serial ports.
-- **Log Viewer**: Real-time streaming of Windows Event Log entries filtered for the system.
-
----
-
-## 🛠️ Tech Stack
-
-- **Dashboard**: Electron, Vite, React, TypeScript.
-- **Styling**: Tailwind CSS, Shadcn UI, Lucide Icons.
-- **State Management**: Zustand.
-- **Backend Service**: .NET (C#) Windows Service.
-- **Communication**: Electron IPC + REST API.
-
----
-
-## 🚀 Getting Started
+## Getting Started
 
 ### Prerequisites
 
-- **OS**: Windows 10/11 (Administrator privileges required).
-- **Scale**: Serial or RJ45-connected industrial scale.
-- **Runtime**: Node.js (for development), .NET Framework (for service).
+- Windows 10/11 (x64)
+- Node.js 18+
+- Rust toolchain + Tauri CLI
+- Admin rights for service control and INI writes
+- Optional: Python 3 for simulator
 
-### Development Setup
+### Development
 
-1. **Clone the repository**:
-   ```bash
-   git clone <repository-url>
-   cd BalanceAgentService/balance-dashboard
-   ```
+1. `cd balance-dashboard`
+2. `npm install`
+3. `npm run dev`
+4. `npm run tauri dev`
 
-2. **Install dependencies**:
-   ```bash
-   npm install
-   ```
+### Build
 
-3. **Start the development server**:
-   ```bash
-   npm run dev
-   ```
+1. `cd balance-dashboard`
+2. `npm run build`
+3. `npm run tauri build`
+4. Output in `balance-dashboard/src-tauri/target/release/bundle`
 
-### Production Build
+## Simulator
 
-To package the application into a Windows installer:
-```bash
-npm run build
-npm run package
-```
-The installer will be generated in `release/`.
+1. `cd ScaleSimulator`
+2. `pip install -r requirements.txt`
+3. `python scale_simulator.py`
+4. Configure app API host/port to simulator endpoint (default: `localhost:5001`)
 
----
+## Configuration
 
-## 📂 Project Structure
+- Config path: `C:\Windows\SysWOW64\balances.ini`
+- Use UI config page to edit `api.host`, `api.port`, `balance parameters`
+- Save and restart service to apply
 
-```bash
-├── BalanceAgentService.exe  # Compiled Windows service
-├── install.bat              # Manual installation script
-├── balances.ini             # System configuration
-└── balance-dashboard/       # Electron Dashboard Source
-    ├── electron/            # Main & Preload processes
-    ├── src/                 # React Renderer (UI Code)
-    └── package.json         # Project dependencies
-```
+## Troubleshooting
 
----
+- INI write permissions: run app as Administrator and accept UAC.
+- Service not available: check service name (`BalanceAgentService` / `BalenceAgentService`).
+- Weight API errors: verify the REST target is reachable and correct host/port.
 
-## 📞 Support & Logging
+## Commands (Tauri)
 
-The system logs all significant events to the **Windows Event Viewer**. Filter by the source `BalanceAgentService` to troubleshoot connectivity or scale communication issues.
+- `service_status`, `service_start`, `service_stop`, `service_restart`, `service_install`
+- `config_read`, `config_write`
+- `com_ports_list`, `com_ports_test`
+- `logs_get_recent`, `logs_subscribe`, `logs_unsubscribe`
+- `history_get`, `history_add`, `history_clear`, `history_export`
+- `network_get_ips`
 
----
+## Testing
 
-## 📄 License
+- `npm run test` (Vitest)
+- Optional: Playwright smoke tests at `test/smoke.spec.ts`
 
-MIT License - Copyright (c) 2026 Industrial Weighing Solutions.
+## Contribution
+
+1. Fork repo
+2. Create feature branch
+3. PR with summary and test steps
+
+## License
+
+MIT

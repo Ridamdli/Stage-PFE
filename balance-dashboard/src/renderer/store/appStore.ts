@@ -1,5 +1,10 @@
 import { create } from 'zustand'
-import type { LogEntry } from '../../../electron/main/ipc/logHandlers'
+export type LogEntry = {
+  time: string
+  level: 'Information' | 'Warning' | 'Error' | 'Unknown'
+  source?: string
+  message: string
+}
 
 export type ServiceState = 'running' | 'stopped' | 'unknown'
 

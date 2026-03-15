@@ -11,6 +11,7 @@ export default tseslint.config(
       'dist-electron/**',
       'release/**',
       'node_modules/**',
+      'src-tauri/target/**',
     ],
   },
   js.configs.recommended,

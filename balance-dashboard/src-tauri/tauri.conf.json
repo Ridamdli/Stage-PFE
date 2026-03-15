@@ -1,0 +1,48 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Industrial Weighing Dashboard",
+  "version": "2.2.0",
+  "identifier": "com.balance.industrial-weighing-dashboard",
+  "build": {
+    "frontendDist": "../dist",
+    "devUrl": "http://localhost:5173",
+    "beforeDevCommand": "npm run dev",
+    "beforeBuildCommand": "npm run build"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "Industrial Weighing Dashboard",
+        "width": 1280,
+        "height": 800,
+        "resizable": true,
+        "decorations": true
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis", "msi"],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "windows": {
+      "nsis": {
+        "installMode": "perMachine"
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDYwNkZGQ0RDNjU4RDNBMzQKUldRME9vMWwzUHh2WUdFZktwMG5JNUZkZWhMQTZwZW5VZTlmWS91OHJ5TFBuYzN0MWNLTnVHa3IK",
+      "endpoints": ["https://github.com/RidaGrimmer/BalanceAgentDashboard/releases/latest/download/latest.json"]
+    }
+  }
+}

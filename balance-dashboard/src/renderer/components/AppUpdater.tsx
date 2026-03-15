@@ -1,51 +1,28 @@
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import { Download, RefreshCw, AlertCircle, CheckCircle, PackageSearch } from 'lucide-react'
-import { balanceApi } from '../api/balanceApi'
+import { check, Update, type DownloadEvent } from '@tauri-apps/plugin-updater'
+import { relaunch } from '@tauri-apps/plugin-process'
 
 export function AppUpdater() {
   const [status, setStatus] = useState<'idle' | 'checking' | 'available' | 'not-available' | 'downloading' | 'downloaded' | 'error'>('idle')
   const [versionInfo, setVersionInfo] = useState<{ version: string; newVersion?: string }>({ version: '' })
   const [progress, setProgress] = useState(0)
   const [errorMsg, setErrorMsg] = useState('')
-
-  useEffect(() => {
-    const unsubCanAvailable = balanceApi.updater.onCanAvailable((payload) => {
-      setVersionInfo({ version: payload.version, newVersion: payload.newVersion })
-      if (payload.update) {
-        setStatus('available')
-      } else {
-        setStatus('not-available')
-        setTimeout(() => setStatus('idle'), 5000)
-      }
-    })
-
-    const unsubError = balanceApi.updater.onError((err) => {
-      setStatus('error')
-      setErrorMsg(err.message || 'Erreur lors de la mise à jour')
-    })
-
-    const unsubProgress = balanceApi.updater.onDownloadProgress((info) => {
-      setStatus('downloading')
-      setProgress(Math.round(info.percent))
-    })
-
-    const unsubDownloaded = balanceApi.updater.onDownloaded(() => {
-      setStatus('downloaded')
-    })
-
-    return () => {
-      unsubCanAvailable()
-      unsubError()
-      unsubProgress()
-      unsubDownloaded()
-    }
-  }, [])
+  const [updateObj, setUpdateObj] = useState<Update | null>(null)
 
   const checkForUpdates = async () => {
     setStatus('checking')
     setErrorMsg('')
     try {
-      await balanceApi.updater.check()
+      const update = await check()
+      if (update) {
+        setVersionInfo({ version: update.currentVersion, newVersion: update.version })
+        setUpdateObj(update)
+        setStatus('available')
+      } else {
+        setStatus('not-available')
+        setTimeout(() => setStatus('idle'), 5000)
+      }
     } catch (e) {
       setStatus('error')
       setErrorMsg(e instanceof Error ? e.message : 'Erreur réseau')
@@ -53,10 +30,30 @@ export function AppUpdater() {
   }
 
   const downloadUpdate = async () => {
+    if (!updateObj) return;
     setStatus('downloading')
     setProgress(0)
     try {
-      await balanceApi.updater.startDownload()
+      let downloaded = 0;
+      let contentLength = 0;
+      await updateObj.downloadAndInstall((event: DownloadEvent) => {
+        switch (event.event) {
+          case 'Started':
+            contentLength = event.data.contentLength || 0;
+            break;
+          case 'Progress':
+            downloaded += event.data.chunkLength;
+            if (contentLength > 0) {
+              setProgress(Math.round((downloaded / contentLength) * 100));
+            }
+            break;
+          case 'Finished':
+            setProgress(100);
+            setStatus('downloaded');
+            break;
+        }
+      })
+      setStatus('downloaded')
     } catch (e) {
       setStatus('error')
       setErrorMsg(e instanceof Error ? e.message : 'Erreur réseau')
@@ -64,7 +61,7 @@ export function AppUpdater() {
   }
 
   const quitAndInstall = async () => {
-    await balanceApi.updater.quitAndInstall()
+    await relaunch()
   }
 
   return (

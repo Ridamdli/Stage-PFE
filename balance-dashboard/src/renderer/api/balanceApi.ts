@@ -1,48 +1,82 @@
-// These are typed wrappers around the window.api IPC calls exposed by preload/index.ts
-// This file is used in the React Renderer process.
+import { invoke } from '@tauri-apps/api/core'
+import { listen } from '@tauri-apps/api/event'
 
 export const balanceApi = {
   service: {
-    status: () => window.api.service.status(),
-    start: () => window.api.service.start(),
-    stop: () => window.api.service.stop(),
-    restart: () => window.api.service.restart(),
-    install: () => window.api.service.install(),
+    status: (serviceName?: string) => invoke<{ name?: string; state: string }>('service_status', { serviceName }),
+    start: (serviceName?: string) => invoke<{ success: boolean; error?: string }>('service_start', { serviceName }),
+    stop: (serviceName?: string) => invoke<{ success: boolean; error?: string }>('service_stop', { serviceName }),
+    restart: (serviceName?: string) => invoke<{ success: boolean; error?: string }>('service_restart', { serviceName }),
+    install: () => invoke<{ success: boolean; error?: string }>('service_install'),
   },
   config: {
-    read: (configPath?: string) => window.api.config.read(configPath),
-    write: (payload: { path: string; data: Record<string, unknown> }) => window.api.config.write(payload),
+    read: (configPath?: string) => invoke<{ path: string; raw: string; data: Record<string, unknown> }>('config_read', { configPath }),
+    write: (payload: { path: string; data: Record<string, unknown> }) => invoke<{ success: boolean; error?: string }>('config_write', { data: payload.data }),
   },
   comPorts: {
-    list: () => window.api.comPorts.list(),
-    test: (payload: { path: string; baudRate?: number }) => window.api.comPorts.test(payload),
+    list: () => invoke<unknown[]>('com_ports_list'),
+    test: (payload: { path: string; baudRate?: number }) => invoke<{ success: boolean; error?: string }>('com_ports_test', { portPath: payload.path, options: { baudRate: payload.baudRate } }),
   },
   network: {
-    getIps: () => window.api.network.getIps(),
+    getIps: () => invoke<string[]>('network_get_ips'),
   },
   balance: {
-    getHealth: () => window.api.balance.getHealth(),
-    getWeight: () => window.api.balance.getWeight(),
+    getHealth: async () => {
+      const cfg = await invoke<{ data: { api?: { host?: string; port?: number } } }>('config_read');
+      const host = cfg.data?.api?.host || 'localhost';
+      const port = cfg.data?.api?.port || 5001;
+      const controller = new AbortController();
+      const id = setTimeout(() => controller.abort(), 5000);
+      try {
+        const res = await fetch(`http://${host}:${port}/api/health`, { signal: controller.signal });
+        clearTimeout(id);
+        const body = await res.json().catch(() => ({}));
+        return { ok: res.ok, body, status: res.status };
+      } catch (err) {
+        clearTimeout(id);
+        return { ok: false, body: { message: err instanceof Error ? err.message : String(err) }, status: 500 };
+      }
+    },
+    getWeight: async () => {
+      const cfg = await invoke<{ data: { api?: { host?: string; port?: number } } }>('config_read');
+      const host = cfg.data?.api?.host || 'localhost';
+      const port = cfg.data?.api?.port || 5001;
+      const controller = new AbortController();
+      const id = setTimeout(() => controller.abort(), 5000);
+      try {
+        const res = await fetch(`http://${host}:${port}/api/balance/reception`, { signal: controller.signal });
+        clearTimeout(id);
+        const body = await res.json().catch(() => ({}));
+        return { ok: res.ok, body, status: res.status };
+      } catch (err) {
+        clearTimeout(id);
+        return { ok: false, body: { message: err instanceof Error ? err.message : String(err) }, status: 500 };
+      }
+    },
   },
   logs: {
-    getRecent: (payload?: { newest?: number; source?: string }) => window.api.logs.getRecent(payload),
-    subscribe: (payload?: { intervalMs?: number; source?: string }) => window.api.logs.subscribe(payload),
-    unsubscribe: () => window.api.logs.unsubscribe(),
-    onNewEntries: (listener: (payload: unknown) => void) => window.api.logs.onNewEntries(listener),
-  },
-  updater: {
-    check: () => window.api.updater.check(),
-    startDownload: () => window.api.updater.startDownload(),
-    quitAndInstall: () => window.api.updater.quitAndInstall(),
-    onCanAvailable: (listener: (payload: { update: boolean; version: string; newVersion?: string }) => void) => window.api.updater.onCanAvailable(listener),
-    onError: (listener: (payload: { message?: string; error?: Error }) => void) => window.api.updater.onError(listener),
-    onDownloadProgress: (listener: (payload: import('electron-updater').ProgressInfo) => void) => window.api.updater.onDownloadProgress(listener),
-    onDownloaded: (listener: () => void) => window.api.updater.onDownloaded(listener),
+    getRecent: (payload?: { newest?: number; source?: string }) => invoke<unknown[]>('logs_get_recent', payload || {}),
+    subscribe: (payload?: { intervalMs?: number; source?: string }) => invoke<{ success: boolean }>('logs_subscribe', payload || {}),
+    unsubscribe: () => invoke<{ success: boolean }>('logs_unsubscribe'),
+    onNewEntries: (listener: (payload: unknown) => void) => {
+      let unlistenFn: (() => void) | null = null;
+      let isCancelled = false;
+      listen<unknown>('logs:new-entries', (event) => {
+        if (!isCancelled) listener(event.payload);
+      }).then(unlisten => {
+        if (isCancelled) unlisten();
+        else unlistenFn = unlisten;
+      });
+      return () => {
+        isCancelled = true;
+        if (unlistenFn) unlistenFn();
+      };
+    },
   },
   history: {
-    get: () => window.api.history.get(),
-    add: (record: { balanceName: string; weight: number; unit: string; timestamp: string }) => window.api.history.add(record),
-    clear: () => window.api.history.clear(),
-    export: () => window.api.history.export(),
+    get: () => invoke<unknown[]>('history_get'),
+    add: (record: { balanceName: string; weight: number; unit: string; timestamp: string }) => invoke<unknown>('history_add', { record }),
+    clear: () => invoke<void>('history_clear'),
+    export: () => invoke<boolean>('history_export'),
   },
 }
