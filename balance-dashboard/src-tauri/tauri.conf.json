@@ -1,13 +1,13 @@
 {
-  "$schema": "https://schema.tauri.app/config/2",
+  "$schema": "https://raw.githubusercontent.com/tauri-apps/tauri/dev/crates/tauri-config-schema/schema.json",
   "productName": "Industrial Weighing Dashboard",
   "version": "2.2.0",
   "identifier": "com.balance.industrial-weighing-dashboard",
   "build": {
-    "frontendDist": "../dist",
-    "devUrl": "http://localhost:5173",
     "beforeDevCommand": "npm run dev",
-    "beforeBuildCommand": "npm run build"
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist",
+    "devUrl": "http://localhost:5173"
   },
   "app": {
     "windows": [
@@ -15,34 +15,43 @@
         "title": "Industrial Weighing Dashboard",
         "width": 1280,
         "height": 800,
-        "resizable": true,
-        "decorations": true
+        "resizable": true
       }
     ],
     "security": {
-      "csp": null
+      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' http://localhost:* http://127.0.0.1:* http://*:5001 ipc: tauri:"
     }
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis", "msi"],
+    "targets": ["nsis"],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
       "icons/128x128@2x.png",
-      "icons/icon.icns",
-      "icons/icon.ico"
+      "icons/icon.ico",
+      "icons/icon.png"
     ],
+    "resources": {
+      "../../balances.ini": "balances.ini",
+      "../../install.bat": "install.bat",
+      "../../BalanceAgentService.exe": "BalanceAgentService.exe"
+    },
     "windows": {
       "nsis": {
-        "installMode": "perMachine"
+        "installMode": "perMachine",
+        "installerIcon": "../build/icon.ico",
+        "displayLanguageSelector": false,
+        "installerHooks": "../build/installer.nsh"
       }
     }
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDYwNkZGQ0RDNjU4RDNBMzQKUldRME9vMWwzUHh2WUdFZktwMG5JNUZkZWhMQTZwZW5VZTlmWS91OHJ5TFBuYzN0MWNLTnVHa3IK",
-      "endpoints": ["https://github.com/RidaGrimmer/BalanceAgentDashboard/releases/latest/download/latest.json"]
+      "pubkey": "",
+      "endpoints": [
+        "https://github.com/RidaGrimmer/BalanceAgentDashboard/releases/latest/download/latest.json"
+      ]
     }
   }
 }

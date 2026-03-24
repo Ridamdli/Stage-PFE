@@ -48,7 +48,7 @@ export function BalanceHistoryTable() {
 
   const loadRecords = async () => {
     try {
-      const data = await balanceApi.history.get() as Record[]
+      const data = await balanceApi.history.get()
       setRecords(data)
     } catch (error) {
       console.error('Error loading records:', error)
@@ -84,7 +84,7 @@ export function BalanceHistoryTable() {
           timestamp
         }
 
-        const saved = await balanceApi.history.add(newRecord) as Record | null
+        const saved = await balanceApi.history.add(newRecord)
         if (saved) {
           // Add to beginning
           setRecords(prev => [saved, ...prev])
@@ -106,7 +106,7 @@ export function BalanceHistoryTable() {
 
   // Auto-refresh logic
   useEffect(() => {
-    let interval: ReturnType<typeof setInterval> | null = null
+    let interval: NodeJS.Timeout | null = null
     if (isAutoRefresh) {
       interval = setInterval(() => {
         fetchNewData()

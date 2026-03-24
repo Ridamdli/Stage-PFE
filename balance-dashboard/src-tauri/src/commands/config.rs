@@ -1,218 +1,238 @@
-use crate::commands::utils::sudo_exec;
-use ini::Ini;
 use serde::Serialize;
-use serde_json::{Map, Value};
-use std::fs;
+use ini::Ini;
 use std::path::Path;
+// std::collections::HashMap removed
+
+use crate::utils::sudo_exec::sudo_exec;
 
 const CONFIG_PATH: &str = "C:\\Windows\\SysWOW64\\balances.ini";
 
-#[derive(Serialize, Clone)]
-pub struct ConfigResponse {
-    pub success: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
-}
-
-#[derive(Serialize, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub struct IniReadResult {
     pub path: String,
     pub raw: String,
-    pub data: Value,
+    pub data: serde_json::Value,
 }
 
-fn cleanup_duplicates(dir: &Path, base_name: &str) {
-    if let Ok(entries) = fs::read_dir(dir) {
-        let mut duplicates = Vec::new();
-        for entry in entries.flatten() {
-            if let Ok(file_name) = entry.file_name().into_string() {
-                let lower = file_name.to_lowercase();
-                if (lower.starts_with("balance") || lower.starts_with("balence")) && lower.ends_with(".ini") {
-                    if let Ok(metadata) = entry.metadata() {
-                        if let Ok(mtime) = metadata.modified() {
-                            duplicates.push((file_name, entry.path(), mtime));
-                        }
-                    }
-                }
-            }
-        }
-        
-        if duplicates.len() <= 1 && duplicates.first().map(|d| d.0 == base_name).unwrap_or(true) {
-            return;
-        }
-        
-        duplicates.sort_by(|a, b| b.2.cmp(&a.2));
-        
-        let keep = &duplicates[0];
-        let mut to_delete = Vec::new();
-        for dup in duplicates.iter().skip(1) {
-            to_delete.push(dup.1.clone());
-        }
-        
-        let mut needs_sudo = false;
-        for path in &to_delete {
-            if fs::remove_file(path).is_err() {
-                needs_sudo = true;
-            }
-        }
-        
-        if keep.0 != base_name {
-            let target = dir.join(base_name);
-            if fs::rename(&keep.1, &target).is_err() {
-                needs_sudo = true;
-            }
-        }
-        
-        if needs_sudo {
-            let mut script = String::new();
-            for path in &to_delete {
-                script.push_str(&format!("Remove-Item -LiteralPath '{}' -Force -ErrorAction SilentlyContinue\r\n", path.display()));
-            }
-            if keep.0 != base_name {
-                let target = dir.join(base_name);
-                script.push_str(&format!("Move-Item -LiteralPath '{}' -Destination '{}' -Force\r\n", keep.1.display(), target.display()));
-            }
-            if !script.is_empty() {
-                let _ = sudo_exec(&script);
-            }
+#[derive(Debug, Clone, Serialize)]
+pub struct WriteResult {
+    pub success: bool,
+    pub error: Option<String>,
+}
+
+// Removed unused WritePayload
+
+/// Convert an `ini::Ini` into a nested `serde_json::Value` object.
+fn ini_to_json(conf: &Ini) -> serde_json::Value {
+    let mut root = serde_json::Map::new();
+
+    // General section (no header)
+    if let Some(general) = conf.section::<String>(None) {
+        for (k, v) in general.iter() {
+            root.insert(k.to_string(), serde_json::Value::String(v.to_string()));
         }
     }
-}
 
-fn ini_to_json(ini: Ini) -> Value {
-    let mut map = Map::new();
-    for (sec, prop) in ini.iter() {
-        let mut section_map = Map::new();
-        for (k, v) in prop.iter() {
-            let k: &str = k;
-            let v: &str = v;
-            section_map.insert(k.to_string(), Value::String(v.to_string()));
-        }
-        
+    // Named sections
+    for (sec, props) in conf.iter() {
         if let Some(section_name) = sec {
-            map.insert(section_name.to_string(), Value::Object(section_map));
-        } else {
-            // Global properties
-            for (k, v) in prop.iter() {
-                let k: &str = k;
-                let v: &str = v;
-                map.insert(k.to_string(), Value::String(v.to_string()));
+            let mut section_map = serde_json::Map::new();
+            for (k, v) in props.iter() {
+                section_map.insert(k.to_string(), serde_json::Value::String(v.to_string()));
             }
+            root.insert(section_name.to_string(), serde_json::Value::Object(section_map));
         }
     }
-    Value::Object(map)
+
+    serde_json::Value::Object(root)
 }
 
-fn json_to_ini(value: &Value) -> Option<Ini> {
+/// Convert a `serde_json::Value` back into INI string format.
+fn json_to_ini_string(data: &serde_json::Value) -> String {
     let mut conf = Ini::new();
-    if let Value::Object(map) = value {
-        for (k, v) in map {
-            if let Value::Object(section_map) = v {
-                for (sk, sv) in section_map {
-                    if let Value::String(s) = sv {
-                        conf.with_section(Some(k.to_string())).set(sk.to_string(), s.to_string());
-                    } else if let Value::Number(n) = sv {
-                        conf.with_section(Some(k.to_string())).set(sk.to_string(), n.to_string());
-                    } else if let Value::Bool(b) = sv {
-                        conf.with_section(Some(k.to_string())).set(sk.to_string(), b.to_string());
-                    } else {
-                        conf.with_section(Some(k.to_string())).set(sk.to_string(), sv.to_string());
-                    }
-                }
-            } else if let Value::String(s) = v {
-                conf.with_section(None::<String>).set(k.to_string(), s.to_string());
-            } else if let Value::Number(n) = v {
-                conf.with_section(None::<String>).set(k.to_string(), n.to_string());
-            } else if let Value::Bool(b) = v {
-                conf.with_section(None::<String>).set(k.to_string(), b.to_string());
-            }
-        }
-        Some(conf)
-    } else {
-        None
-    }
-}
 
-#[tauri::command]
-pub async fn config_read() -> Result<IniReadResult, String> {
-    let p = Path::new(CONFIG_PATH);
-    if let Some(dir) = p.parent() {
-        cleanup_duplicates(dir, "balances.ini");
-    }
-    
-    let raw = fs::read_to_string(p).unwrap_or_default();
-    let data = if let Ok(ini) = Ini::load_from_str(&raw) {
-        ini_to_json(ini)
-    } else {
-        Value::Object(Map::new())
-    };
-    
-    Ok(IniReadResult {
-        path: CONFIG_PATH.to_string(),
-        raw,
-        data,
-    })
-}
-
-#[tauri::command]
-pub async fn config_write(data: Value) -> Result<ConfigResponse, String> {
-    let p = Path::new(CONFIG_PATH);
-    
-    let mut current_data = if let Ok(ini) = Ini::load_from_file(CONFIG_PATH) {
-        ini_to_json(ini)
-    } else {
-        Value::Object(Map::new())
-    };
-    
-    // Merge data
-    let data_clone = data.clone();
-    if let (Value::Object(curr), Value::Object(new_data)) = (&mut current_data, data) {
-        for (k, v) in new_data {
-            if v.is_object() {
-                if let Some(Value::Object(curr_section)) = curr.get_mut(&k) {
-                    if let Value::Object(new_section) = v {
-                        for (sk, sv) in new_section {
-                            curr_section.insert(sk.clone(), sv.clone());
-                        }
-                    }
-                } else {
-                    curr.insert(k.clone(), v.clone());
+    if let Some(obj) = data.as_object() {
+        for (key, value) in obj {
+            if let Some(section_obj) = value.as_object() {
+                // This is a section
+                for (prop_key, prop_val) in section_obj {
+                    let val_str = match prop_val {
+                        serde_json::Value::String(s) => s.clone(),
+                        other => other.to_string(),
+                    };
+                    conf.with_section(Some(key.as_str()))
+                        .set(prop_key, val_str);
                 }
             } else {
-                curr.insert(k.clone(), v.clone());
+                // Top-level key (general section)
+                let val_str = match value {
+                    serde_json::Value::String(s) => s.clone(),
+                    other => other.to_string(),
+                };
+                conf.with_section::<String>(None)
+                    .set(key, val_str);
             }
         }
-    } else {
-        current_data = data_clone;
-    };
-    
-    let ini = match json_to_ini(&current_data) {
-        Some(i) => i,
-        None => return Ok(ConfigResponse { success: false, error: Some("Invalid data format".into()) }),
-    };
-    
-    let mut serialized = Vec::new();
-    if ini.write_to(&mut serialized).is_err() {
-        return Ok(ConfigResponse { success: false, error: Some("Failed to serialize INI".into()) });
     }
-    let serialized_str = String::from_utf8_lossy(&serialized).to_string();
-    
-    if let Some(dir) = p.parent() {
-        let _ = fs::create_dir_all(dir);
-        cleanup_duplicates(dir, "balances.ini");
-    }
-    
-    if fs::write(p, &serialized_str).is_err() {
-        let temp_dir = std::env::temp_dir();
-        let tmp = temp_dir.join(format!("balance_ini_{}.tmp", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis()));
-        if fs::write(&tmp, &serialized_str).is_err() {
-            return Ok(ConfigResponse { success: false, error: Some("Failed to write temp file".into()) });
+
+    let mut buf = Vec::new();
+    conf.write_to(&mut buf).unwrap_or_default();
+    String::from_utf8_lossy(&buf).to_string()
+}
+
+/// Deep merge `patch` into `base`.
+fn merge_json(base: &serde_json::Value, patch: &serde_json::Value) -> serde_json::Value {
+    match (base, patch) {
+        (serde_json::Value::Object(base_map), serde_json::Value::Object(patch_map)) => {
+            let mut merged = base_map.clone();
+            for (key, patch_val) in patch_map {
+                let base_val = merged.get(key).cloned().unwrap_or(serde_json::Value::Null);
+                merged.insert(key.clone(), merge_json(&base_val, patch_val));
+            }
+            serde_json::Value::Object(merged)
         }
-        let cmd = format!("Move-Item -Path '{}' -Destination '{}' -Force", tmp.display(), p.display());
-        if let Err(e) = sudo_exec(&cmd) {
-            return Ok(ConfigResponse { success: false, error: Some(e) });
+        (_, patch_val) => patch_val.clone(),
+    }
+}
+
+/// Clean up duplicate INI files in the SysWOW64 directory.
+/// Keeps the most recently modified one and renames it to `balances.ini`.
+async fn cleanup_duplicates() {
+    let dir = Path::new("C:\\Windows\\SysWOW64");
+    let Ok(mut entries) = tokio::fs::read_dir(dir).await else { return };
+
+    let mut candidates: Vec<(String, std::path::PathBuf, std::time::SystemTime)> = Vec::new();
+
+    while let Ok(Some(entry)) = entries.next_entry().await {
+        let name = entry.file_name().to_string_lossy().to_lowercase();
+        if (name.starts_with("balance") || name.starts_with("balence")) && name.ends_with(".ini") {
+            if let Ok(meta) = entry.metadata().await {
+                if let Ok(modified) = meta.modified() {
+                    candidates.push((
+                        entry.file_name().to_string_lossy().to_string(),
+                        entry.path(),
+                        modified,
+                    ));
+                }
+            }
         }
     }
-    
-    Ok(ConfigResponse { success: true, error: None })
+
+    if candidates.len() <= 1 {
+        if candidates.len() == 1 && candidates[0].0 == "balances.ini" {
+            return;
+        }
+        if candidates.is_empty() {
+            return;
+        }
+    }
+
+    // Sort by most recently modified (descending)
+    candidates.sort_by(|a, b| b.2.cmp(&a.2));
+
+    let keep = &candidates[0];
+    let to_delete: Vec<_> = candidates[1..].iter().map(|c| c.1.clone()).collect();
+
+    let mut needs_sudo = false;
+
+    for p in &to_delete {
+        if let Err(_) = tokio::fs::remove_file(p).await {
+            needs_sudo = true;
+        }
+    }
+
+    if keep.0 != "balances.ini" {
+        let target = dir.join("balances.ini");
+        if let Err(_) = tokio::fs::rename(&keep.1, &target).await {
+            needs_sudo = true;
+        }
+    }
+
+    if needs_sudo {
+        let mut script = String::new();
+        for p in &to_delete {
+            script.push_str(&format!(
+                "Remove-Item -LiteralPath '{}' -Force -ErrorAction SilentlyContinue\r\n",
+                p.display()
+            ));
+        }
+        if keep.0 != "balances.ini" {
+            let target = dir.join("balances.ini");
+            script.push_str(&format!(
+                "Move-Item -LiteralPath '{}' -Destination '{}' -Force\r\n",
+                keep.1.display(),
+                target.display()
+            ));
+        }
+        if !script.is_empty() {
+            let _ = sudo_exec(&script, 10_000).await;
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn read_ini_config() -> IniReadResult {
+    cleanup_duplicates().await;
+
+    let path = CONFIG_PATH.to_string();
+
+    match tokio::fs::read_to_string(CONFIG_PATH).await {
+        Ok(raw) => {
+            let conf = Ini::load_from_str(&raw).unwrap_or_default();
+            let data = ini_to_json(&conf);
+            IniReadResult { path, raw, data }
+        }
+        Err(_) => IniReadResult {
+            path,
+            raw: String::new(),
+            data: serde_json::Value::Object(serde_json::Map::new()),
+        },
+    }
+}
+
+#[tauri::command]
+pub async fn write_ini_config(data: serde_json::Value) -> WriteResult {
+    // Read existing config
+    let existing = read_ini_config().await;
+    let merged = merge_json(&existing.data, &data);
+    let serialized = json_to_ini_string(&merged);
+
+    cleanup_duplicates().await;
+
+    // Try direct write first
+    match tokio::fs::write(CONFIG_PATH, &serialized).await {
+        Ok(_) => WriteResult { success: true, error: None },
+        Err(e) => {
+            let code = e.raw_os_error();
+            // Permission denied — fallback to sudo
+            if matches!(e.kind(), std::io::ErrorKind::PermissionDenied) || code == Some(5) {
+                let tmp = std::env::temp_dir().join(format!("balance_ini_{}.tmp",
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_millis()
+                ));
+
+                if let Err(write_err) = std::fs::write(&tmp, &serialized) {
+                    return WriteResult {
+                        success: false,
+                        error: Some(format!("Failed to write temp file: {}", write_err)),
+                    };
+                }
+
+                let cmd = format!(
+                    "Move-Item -Path '{}' -Destination '{}' -Force",
+                    tmp.display(),
+                    CONFIG_PATH
+                );
+
+                match sudo_exec(&cmd, 15_000).await {
+                    Ok(_) => WriteResult { success: true, error: None },
+                    Err(e) => WriteResult { success: false, error: Some(e) },
+                }
+            } else {
+                WriteResult { success: false, error: Some(e.to_string()) }
+            }
+        }
+    }
 }

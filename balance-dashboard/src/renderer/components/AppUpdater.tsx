@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Download, RefreshCw, AlertCircle, CheckCircle, PackageSearch } from 'lucide-react'
-import { check, Update, type DownloadEvent } from '@tauri-apps/plugin-updater'
+import { check } from '@tauri-apps/plugin-updater'
 import { relaunch } from '@tauri-apps/plugin-process'
 
 export function AppUpdater() {
@@ -8,7 +8,6 @@ export function AppUpdater() {
   const [versionInfo, setVersionInfo] = useState<{ version: string; newVersion?: string }>({ version: '' })
   const [progress, setProgress] = useState(0)
   const [errorMsg, setErrorMsg] = useState('')
-  const [updateObj, setUpdateObj] = useState<Update | null>(null)
 
   const checkForUpdates = async () => {
     setStatus('checking')
@@ -17,7 +16,6 @@ export function AppUpdater() {
       const update = await check()
       if (update) {
         setVersionInfo({ version: update.currentVersion, newVersion: update.version })
-        setUpdateObj(update)
         setStatus('available')
       } else {
         setStatus('not-available')
@@ -30,30 +28,31 @@ export function AppUpdater() {
   }
 
   const downloadUpdate = async () => {
-    if (!updateObj) return;
     setStatus('downloading')
     setProgress(0)
     try {
-      let downloaded = 0;
-      let contentLength = 0;
-      await updateObj.downloadAndInstall((event: DownloadEvent) => {
+      const update = await check()
+      if (!update) {
+        setStatus('not-available')
+        return
+      }
+      await update.downloadAndInstall((event) => {
         switch (event.event) {
           case 'Started':
-            contentLength = event.data.contentLength || 0;
-            break;
-          case 'Progress':
-            downloaded += event.data.chunkLength;
-            if (contentLength > 0) {
-              setProgress(Math.round((downloaded / contentLength) * 100));
-            }
-            break;
+            setProgress(0)
+            break
+          case 'Progress': {
+            const total = event.data.contentLength || 1
+            const chunk = event.data.chunkLength || 0
+            setProgress((prev) => Math.min(prev + (chunk / total) * 100, 99))
+            break
+          }
           case 'Finished':
-            setProgress(100);
-            setStatus('downloaded');
-            break;
+            setProgress(100)
+            setStatus('downloaded')
+            break
         }
       })
-      setStatus('downloaded')
     } catch (e) {
       setStatus('error')
       setErrorMsg(e instanceof Error ? e.message : 'Erreur réseau')

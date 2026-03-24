@@ -1,54 +1,65 @@
 use serde::Serialize;
-use serialport::{available_ports, SerialPortType};
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Serialize)]
 pub struct ComPortInfo {
     pub path: String,
     pub manufacturer: Option<String>,
     pub serial_number: Option<String>,
-    pub pnp_id: Option<String>,
-    pub vendor_id: Option<String>,
     pub product_id: Option<String>,
-    pub friendly_name: Option<String>,
+    pub vendor_id: Option<String>,
 }
 
-#[derive(Serialize)]
-pub struct TestComPortResponse {
+#[derive(Debug, Clone, Serialize)]
+pub struct ComPortTestResult {
     pub success: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
 
 #[tauri::command]
-pub async fn com_ports_list() -> Result<Vec<ComPortInfo>, String> {
-    let ports = available_ports().map_err(|e| e.to_string())?;
-    let mut result = Vec::new();
-    for port in ports {
-        let mut info = ComPortInfo {
-            path: port.port_name,
-            manufacturer: None,
-            serial_number: None,
-            pnp_id: None,
-            vendor_id: None,
-            product_id: None,
-            friendly_name: None,
-        };
-        if let SerialPortType::UsbPort(usb_info) = port.port_type {
-            info.manufacturer = usb_info.manufacturer;
-            info.serial_number = usb_info.serial_number;
-            info.vendor_id = Some(format!("{:04X}", usb_info.vid));
-            info.product_id = Some(format!("{:04X}", usb_info.pid));
+pub fn list_com_ports() -> Vec<ComPortInfo> {
+    #[cfg(windows)]
+    {
+        match serialport::available_ports() {
+            Ok(ports) => ports
+                .into_iter()
+                .map(|p| {
+                    let (manufacturer, serial_number, product_id, vendor_id) = match &p.port_type {
+                        serialport::SerialPortType::UsbPort(usb) => (
+                            usb.manufacturer.clone(),
+                            usb.serial_number.clone(),
+                            Some(format!("{:04X}", usb.pid)),
+                            Some(format!("{:04X}", usb.vid)),
+                        ),
+                        _ => (None, None, None, None),
+                    };
+                    ComPortInfo {
+                        path: p.port_name,
+                        manufacturer,
+                        serial_number,
+                        product_id,
+                        vendor_id,
+                    }
+                })
+                .collect(),
+            Err(_) => Vec::new(),
         }
-        result.push(info);
     }
-    Ok(result)
+
+    #[cfg(not(windows))]
+    {
+        Vec::new()
+    }
 }
 
 #[tauri::command]
-pub async fn com_ports_test(_port_path: String, _options: Option<serde_json::Value>) -> Result<TestComPortResponse, String> {
-    Ok(TestComPortResponse {
+pub fn test_com_port(_path: String, _baud_rate: Option<u32>) -> ComPortTestResult {
+    // Stub — matches current Electron implementation
+    ComPortTestResult {
         success: false,
-        error: Some("Direct COM port testing via Electron is disabled for architectural compliance. Use API connection testing or the dashboard.".into()),
-    })
+        error: Some(
+            "Direct COM port testing is disabled for architectural compliance. \
+             Use API connection testing or the dashboard."
+                .to_string(),
+        ),
+    }
 }

@@ -1,309 +1,371 @@
-use serde::{Deserialize, Serialize};
-use std::fs;
-use std::os::windows::process::CommandExt;
-use std::process::Command;
-use std::time::{SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Manager};
+use std::sync::Mutex;
+use serde::Serialize;
+use tauri::State;
 
-const CREATE_NO_WINDOW: u32 = 0x08000000;
-const DEFAULT_CANDIDATE_NAMES: &[&str] = &["BalanceAgentService", "BalenceAgentService"];
+use crate::utils::exec::exec_file;
+use crate::utils::sudo_exec::sudo_exec;
 
-#[derive(Serialize, Deserialize, Clone)]
-pub struct ServiceResponse {
-    pub success: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
+/// Shared lock to prevent overlapping service operations.
+pub struct ServiceLock(pub Mutex<bool>);
+
+impl Default for ServiceLock {
+    fn default() -> Self {
+        Self(Mutex::new(false))
+    }
 }
 
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub struct ServiceStatus {
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     pub state: String,
 }
 
-fn sudo_exec(script: &str) -> Result<String, String> {
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_millis();
-    let temp_dir = std::env::temp_dir();
-    let file_path = temp_dir.join(format!("elevated_cmd_{}.ps1", now));
-
-    fs::write(&file_path, script).map_err(|e| format!("Failed to write ps1: {}", e))?;
-
-    let path_str = file_path.to_string_lossy();
-    let ps_command = format!(
-        r#"Start-Process powershell.exe -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"{}`"" -Verb RunAs -WindowStyle Hidden -Wait"#,
-        path_str
-    );
-
-    let output = Command::new("powershell.exe")
-        .args([
-            "-NoProfile",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-Command",
-            &ps_command,
-        ])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .map_err(|e| format!("Failed to execute powershell: {}", e))?;
-
-    let _ = fs::remove_file(&file_path);
-
-    if !output.status.success() {
-        return Err(format!("Elevation command failed"));
-    }
-
-    Ok("Command executed".to_string())
+#[derive(Debug, Clone, Serialize)]
+pub struct ServiceResult {
+    pub success: bool,
+    pub error: Option<String>,
+    pub name: Option<String>,
 }
 
-fn service_exists(name: &str) -> bool {
-    let output = Command::new("sc.exe")
-        .args(["query", name])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output();
+const CANDIDATE_NAMES: &[&str] = &["BalanceAgentService", "BalenceAgentService"];
 
-    if let Ok(out) = output {
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        if stdout.contains("FAILED 1060") || stderr.contains("FAILED 1060") {
-            return false;
-        }
-        return out.status.success();
+fn parse_sc_query_state(stdout: &str) -> String {
+    // Example line: "        STATE              : 4  RUNNING"
+    let re_match = stdout
+        .lines()
+        .find(|l| l.to_uppercase().contains("STATE"))
+        .and_then(|line| {
+            line.split_whitespace()
+                .last()
+                .map(|s| s.to_lowercase())
+        });
+
+    match re_match.as_deref() {
+        Some("running") => "running".to_string(),
+        Some("stopped") => "stopped".to_string(),
+        _ => "unknown".to_string(),
     }
-    false
 }
 
-fn detect_service_name() -> Option<String> {
-    for &name in DEFAULT_CANDIDATE_NAMES {
-        if service_exists(name) {
+fn parse_service_pid(stdout: &str) -> Option<u32> {
+    // sc queryex prints: "        PID                    : 12345"
+    stdout
+        .lines()
+        .find(|l| l.to_uppercase().contains("PID"))
+        .and_then(|line| {
+            line.split(':')
+                .last()
+                .and_then(|s| s.trim().parse::<u32>().ok())
+        })
+        .filter(|&pid| pid > 0)
+}
+
+async fn service_exists(name: &str) -> bool {
+    let res = exec_file("sc.exe", &["query", name], 10_000).await;
+    if res.stdout.contains("FAILED 1060") || res.stderr.contains("FAILED 1060") {
+        return false;
+    }
+    res.exit_code == 0
+}
+
+async fn detect_service_name() -> Option<String> {
+    for name in CANDIDATE_NAMES {
+        if service_exists(name).await {
             return Some(name.to_string());
         }
     }
     None
 }
 
-fn parse_sc_query_state(stdout: &str) -> String {
-    let lower = stdout.to_lowercase();
-    if lower.contains("running") && lower.contains("state") {
-        return "running".to_string();
-    }
-    if lower.contains("stopped") && lower.contains("state") {
-        return "stopped".to_string();
-    }
-    "unknown".to_string()
-}
-
 #[tauri::command]
-pub async fn service_status(service_name: Option<String>) -> Result<ServiceStatus, String> {
-    let name = service_name.or_else(detect_service_name);
-    let name_str = match &name {
-        Some(n) => n.clone(),
-        None => return Ok(ServiceStatus { name: None, state: "unknown".into() }),
-    };
-
-    let output = Command::new("sc.exe")
-        .args(["query", &name_str])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .map_err(|e| e.to_string())?;
-
-    if !output.status.success() {
-        return Ok(ServiceStatus {
-            name: Some(name_str),
-            state: "unknown".to_string(),
-        });
-    }
-
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    Ok(ServiceStatus {
-        name: Some(name_str),
-        state: parse_sc_query_state(&stdout),
-    })
-}
-
-#[tauri::command]
-pub async fn service_start(service_name: Option<String>) -> Result<ServiceResponse, String> {
-    let name = match service_name.or_else(detect_service_name) {
-        Some(n) => n,
-        None => {
-            return Ok(ServiceResponse {
-                success: false,
-                error: Some("Service not found".into()),
-                name: None,
-            })
-        }
-    };
-
-    match sudo_exec(&format!("sc.exe start \"{}\"\r\n", name)) {
-        Ok(_) => Ok(ServiceResponse {
-            success: true,
-            error: None,
-            name: Some(name),
-        }),
-        Err(e) => Ok(ServiceResponse {
-            success: false,
-            error: Some(e),
-            name: Some(name),
-        }),
-    }
-}
-
-fn parse_service_pid(stdout: &str) -> Option<u32> {
-    for line in stdout.lines() {
-        if line.to_uppercase().contains("PID") {
-            let parts: Vec<&str> = line.split(':').collect();
-            if parts.len() > 1 {
-                if let Ok(pid) = parts[1].trim().parse::<u32>() {
-                    if pid > 0 {
-                        return Some(pid);
-                    }
-                }
+pub async fn get_service_status() -> ServiceStatus {
+    let name = detect_service_name().await;
+    match &name {
+        None => ServiceStatus { name: None, state: "unknown".to_string() },
+        Some(n) => {
+            let res = exec_file("sc.exe", &["query", n], 10_000).await;
+            if res.exit_code != 0 {
+                ServiceStatus { name: Some(n.clone()), state: "unknown".to_string() }
+            } else {
+                ServiceStatus { name: Some(n.clone()), state: parse_sc_query_state(&res.stdout) }
             }
         }
     }
-    None
 }
 
 #[tauri::command]
-pub async fn service_stop(service_name: Option<String>) -> Result<ServiceResponse, String> {
-    let name = match service_name.or_else(detect_service_name) {
-        Some(n) => n,
-        None => {
-            return Ok(ServiceResponse {
+pub async fn start_service(lock: State<'_, ServiceLock>) -> Result<ServiceResult, String> {
+    {
+        let mut operating = lock.0.lock().map_err(|e| e.to_string())?;
+        if *operating {
+            return Ok(ServiceResult {
                 success: false,
-                error: Some("Service not found".into()),
+                error: Some("Une opération est déjà en cours. Veuillez patienter.".to_string()),
                 name: None,
-            })
+            });
         }
+        *operating = true;
+    }
+
+    let result = start_service_inner().await;
+
+    // Release lock
+    if let Ok(mut operating) = lock.0.lock() {
+        *operating = false;
+    }
+
+    Ok(result)
+}
+
+async fn start_service_inner() -> ServiceResult {
+    let name = match detect_service_name().await {
+        Some(n) => n,
+        None => return ServiceResult { success: false, error: Some("Service introuvable.".to_string()), name: None },
     };
 
-    let query_ex = Command::new("sc.exe")
-        .args(["queryex", &name])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output();
+    // Check if already running
+    let current = get_service_status_by_name(&name).await;
+    if current == "running" {
+        return ServiceResult { success: true, error: None, name: Some(name) };
+    }
 
-    let pid = if let Ok(out) = query_ex {
-        parse_service_pid(&String::from_utf8_lossy(&out.stdout))
-    } else {
-        None
+    let cmd = format!("sc.exe start \"{}\"\r\n", name);
+    if let Err(e) = sudo_exec(&cmd, 20_000).await {
+        return ServiceResult { success: false, error: Some(e), name: Some(name) };
+    }
+
+    // Poll to confirm
+    for _ in 0..5 {
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        if get_service_status_by_name(&name).await == "running" {
+            break;
+        }
+    }
+
+    ServiceResult { success: true, error: None, name: Some(name) }
+}
+
+#[tauri::command]
+pub async fn stop_service(lock: State<'_, ServiceLock>) -> Result<ServiceResult, String> {
+    {
+        let mut operating = lock.0.lock().map_err(|e| e.to_string())?;
+        if *operating {
+            return Ok(ServiceResult {
+                success: false,
+                error: Some("Une opération est déjà en cours. Veuillez patienter.".to_string()),
+                name: None,
+            });
+        }
+        *operating = true;
+    }
+
+    let result = stop_service_inner().await;
+
+    if let Ok(mut operating) = lock.0.lock() {
+        *operating = false;
+    }
+
+    Ok(result)
+}
+
+async fn stop_service_inner() -> ServiceResult {
+    let name = match detect_service_name().await {
+        Some(n) => n,
+        None => return ServiceResult { success: false, error: Some("Service introuvable.".to_string()), name: None },
     };
 
-    let _ = sudo_exec(&format!("sc.exe failure \"{}\" reset= 0 actions= \"\"\r\n", name));
+    let current = get_service_status_by_name(&name).await;
+    if current == "stopped" {
+        return ServiceResult { success: true, error: None, name: Some(name) };
+    }
 
-    let stop_script = format!(
-        "sc.exe stop \"{name}\"\r\n\
-        $waited = 0\r\n\
-        while ($waited -lt 60) {{\r\n\
-            Start-Sleep -Seconds 1\r\n\
-            $waited++\r\n\
-            $state = (sc.exe query \"{name}\" | Select-String \"STATE\").ToString()\r\n\
-            if ($state -match \"STOPPED\") {{ break }}\r\n\
-        }}\r\n"
+    // Get PID before stopping
+    let query_ex = exec_file("sc.exe", &["queryex", &name], 10_000).await;
+    let pid = parse_service_pid(&query_ex.stdout);
+
+    // Build comprehensive stop script (mirrors serviceManager.ts)
+    let mut stop_script = format!(
+        "sc.exe failure \"{}\" reset= 0 actions= \"\"\r\n\
+         sc.exe stop \"{}\"\r\n\
+         $waited = 0\r\n\
+         $stopped = $false\r\n\
+         while ($waited -lt 15) {{\r\n\
+           Start-Sleep -Seconds 1\r\n\
+           $waited++\r\n\
+           $state = (sc.exe query \"{}\" | Select-String \"STATE\").ToString()\r\n\
+           if ($state -match \"STOPPED\") {{ $stopped = $true; break }}\r\n\
+         }}\r\n\
+         if (-not $stopped) {{\r\n",
+        name, name, name
     );
-    let _ = sudo_exec(&stop_script);
 
-    let output = Command::new("sc.exe")
-        .args(["query", &name])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output();
-    
-    let mut stopped = false;
-    if let Ok(out) = output {
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        if parse_sc_query_state(&stdout) == "stopped" {
-            stopped = true;
+    if let Some(pid_val) = pid {
+        stop_script.push_str(&format!(
+            "  Stop-Process -Id {} -Force -ErrorAction SilentlyContinue\r\n",
+            pid_val
+        ));
+    }
+
+    stop_script.push_str(
+        "  Get-Process -Name \"BalanceAgentService\" -ErrorAction SilentlyContinue | Stop-Process -Force\r\n\
+         Get-Process -Name \"BalenceAgentService\" -ErrorAction SilentlyContinue | Stop-Process -Force\r\n\
+         }\r\n"
+    );
+
+    stop_script.push_str(&format!(
+        "sc.exe failure \"{}\" reset= 86400 actions= restart/5000/restart/5000/restart/5000\r\n",
+        name
+    ));
+
+    match sudo_exec(&stop_script, 30_000).await {
+        Ok(_) => ServiceResult { success: true, error: None, name: Some(name) },
+        Err(e) => {
+            // Check if it actually stopped despite script error
+            let final_status = get_service_status_by_name(&name).await;
+            if final_status == "stopped" {
+                ServiceResult { success: true, error: None, name: Some(name) }
+            } else {
+                ServiceResult { success: false, error: Some(e), name: Some(name) }
+            }
         }
     }
-
-    if stopped {
-        let _ = sudo_exec(&format!("sc.exe failure \"{}\" reset= 86400 actions= restart/5000/restart/5000/restart/5000\r\n", name));
-        return Ok(ServiceResponse {
-            success: true,
-            error: None,
-            name: Some(name),
-        });
-    }
-
-    if let Some(p) = pid {
-        let force_script = format!(
-            "Stop-Process -Id {} -Force -ErrorAction SilentlyContinue\r\n\
-            Get-Process -Name \"BalanceAgentService\" -ErrorAction SilentlyContinue | Stop-Process -Force\r\n\
-            Get-Process -Name \"BalenceAgentService\" -ErrorAction SilentlyContinue | Stop-Process -Force\r\n",
-            p
-        );
-        let _ = sudo_exec(&force_script);
-    }
-
-    let _ = sudo_exec(&format!("sc.exe failure \"{}\" reset= 86400 actions= restart/5000/restart/5000/restart/5000\r\n", name));
-
-    Ok(ServiceResponse {
-        success: true,
-        error: None,
-        name: Some(name),
-    })
 }
 
 #[tauri::command]
-pub async fn service_restart(service_name: Option<String>) -> Result<ServiceResponse, String> {
-    let name = service_name.clone();
-    let stop = service_stop(name.clone()).await?;
-    if !stop.success {
-        return Ok(stop);
+pub async fn restart_service(lock: State<'_, ServiceLock>) -> Result<ServiceResult, String> {
+    {
+        let mut operating = lock.0.lock().map_err(|e| e.to_string())?;
+        if *operating {
+            return Ok(ServiceResult {
+                success: false,
+                error: Some("Une opération est déjà en cours. Veuillez patienter.".to_string()),
+                name: None,
+            });
+        }
+        *operating = true;
     }
-    service_start(name).await
+
+    let result = restart_service_inner().await;
+
+    if let Ok(mut operating) = lock.0.lock() {
+        *operating = false;
+    }
+
+    Ok(result)
 }
 
-#[tauri::command]
-pub async fn service_install(app: AppHandle) -> Result<ServiceResponse, String> {
-    let mut bat_path = None;
-    if let Ok(res_dir) = app.path().resource_dir() {
-        let path = res_dir.join("install.bat");
-        if path.exists() {
-            bat_path = Some(path);
-        }
-    }
-
-    if bat_path.is_none() {
-        let dev_path = std::env::current_dir().unwrap_or_default().join("install.bat");
-        if dev_path.exists() {
-            bat_path = Some(dev_path);
-        }
-    }
-
-    let target_bat = match bat_path {
-        Some(p) => p,
-        None => return Ok(ServiceResponse {
-            success: false,
-            error: Some("install.bat not found".into()),
-            name: None,
-        }),
+async fn restart_service_inner() -> ServiceResult {
+    let name = match detect_service_name().await {
+        Some(n) => n,
+        None => return ServiceResult { success: false, error: Some("Service introuvable.".to_string()), name: None },
     };
 
-    let output = Command::new("cmd.exe")
-        .args(["/c", target_bat.to_str().unwrap_or_default()])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .map_err(|e| e.to_string())?;
+    let status = get_service_status_by_name(&name).await;
 
-    if !output.status.success() {
-        let err = String::from_utf8_lossy(&output.stderr);
-        let out = String::from_utf8_lossy(&output.stdout);
-        let msg = if !err.trim().is_empty() { err } else { out };
-        return Ok(ServiceResponse {
-            success: false,
-            error: Some(msg.to_string()),
-            name: None,
-        });
+    if status == "running" || status == "unknown" {
+        // Get PID
+        let query_ex = exec_file("sc.exe", &["queryex", &name], 10_000).await;
+        let pid = parse_service_pid(&query_ex.stdout);
+
+        // Build comprehensive restart script (mirrors serviceManager.ts)
+        let mut restart_script = format!(
+            "sc.exe failure \"{}\" reset= 0 actions= \"\"\r\n\
+             sc.exe stop \"{}\"\r\n\
+             $waited = 0\r\n\
+             $stopped = $false\r\n\
+             while ($waited -lt 15) {{\r\n\
+               Start-Sleep -Seconds 1\r\n\
+               $waited++\r\n\
+               $state = (sc.exe query \"{}\" | Select-String \"STATE\").ToString()\r\n\
+               if ($state -match \"STOPPED\") {{ $stopped = $true; break }}\r\n\
+             }}\r\n\
+             if (-not $stopped) {{\r\n",
+            name, name, name
+        );
+
+        if let Some(pid_val) = pid {
+            restart_script.push_str(&format!(
+                "  Stop-Process -Id {} -Force -ErrorAction SilentlyContinue\r\n",
+                pid_val
+            ));
+        }
+
+        restart_script.push_str(
+            "  Get-Process -Name \"BalanceAgentService\" -ErrorAction SilentlyContinue | Stop-Process -Force\r\n\
+             Get-Process -Name \"BalenceAgentService\" -ErrorAction SilentlyContinue | Stop-Process -Force\r\n\
+             }\r\n"
+        );
+
+        restart_script.push_str(&format!(
+            "sc.exe failure \"{}\" reset= 86400 actions= restart/5000/restart/5000/restart/5000\r\n\
+             Start-Sleep -Seconds 1\r\n\
+             sc.exe start \"{}\"\r\n",
+            name, name
+        ));
+
+        if let Err(e) = sudo_exec(&restart_script, 40_000).await {
+            return ServiceResult { success: false, error: Some(e), name: Some(name) };
+        }
+
+        // Poll to confirm restart
+        for _ in 0..5 {
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            if get_service_status_by_name(&name).await == "running" {
+                break;
+            }
+        }
+
+        ServiceResult { success: true, error: None, name: Some(name) }
+    } else {
+        // If stopped, just start it
+        start_service_inner().await
     }
-
-    Ok(ServiceResponse {
-        success: true,
-        error: None,
-        name: None,
-    })
 }
+
+#[tauri::command]
+pub async fn install_service(app_handle: tauri::AppHandle) -> ServiceResult {
+    let resource_path = app_handle
+        .path()
+        .resource_dir()
+        .ok()
+        .map(|p| p.join("install.bat"));
+
+    let bat_path = match resource_path {
+        Some(p) if p.exists() => p,
+        _ => {
+            return ServiceResult {
+                success: false,
+                error: Some("install.bat not found in resources".to_string()),
+                name: None,
+            };
+        }
+    };
+
+    let bat_str = bat_path.to_string_lossy().to_string();
+    let res = exec_file("cmd.exe", &["/c", &bat_str], 30_000).await;
+
+    if res.exit_code != 0 {
+        let err = if !res.stderr.is_empty() {
+            res.stderr.trim().to_string()
+        } else if !res.stdout.is_empty() {
+            res.stdout.trim().to_string()
+        } else {
+            format!("Exit code {}", res.exit_code)
+        };
+        ServiceResult { success: false, error: Some(err), name: None }
+    } else {
+        ServiceResult { success: true, error: None, name: None }
+    }
+}
+
+async fn get_service_status_by_name(name: &str) -> String {
+    let res = exec_file("sc.exe", &["query", name], 10_000).await;
+    if res.exit_code != 0 {
+        "unknown".to_string()
+    } else {
+        parse_sc_query_state(&res.stdout)
+    }
+}
+
+// Make path() available — Tauri v2 uses the Manager trait
+use tauri::Manager;

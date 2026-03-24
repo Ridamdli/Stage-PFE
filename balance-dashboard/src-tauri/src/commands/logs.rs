@@ -1,163 +1,205 @@
-use serde::{Deserialize, Serialize};
-use std::os::windows::process::CommandExt;
-use std::process::Command;
+use serde::Serialize;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use tokio::sync::Mutex;
 use tauri::{AppHandle, Emitter};
-use tokio::time::{sleep, Duration};
-use crate::commands::utils::CREATE_NO_WINDOW;
 
-static IS_SUBSCRIBED: AtomicBool = AtomicBool::new(false);
+use crate::utils::exec::exec_file;
 
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub struct LogEntry {
     pub time: String,
     pub level: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
     pub message: String,
 }
 
-fn to_level(entry_type: Option<&str>) -> String {
-    let v = entry_type.unwrap_or("").to_lowercase();
-    if v.contains("error") {
-        return "Error".to_string();
-    }
-    if v.contains("warn") {
-        return "Warning".to_string();
-    }
-    if v.contains("information") || v.contains("info") {
-        return "Information".to_string();
-    }
-    "Unknown".to_string()
+#[derive(Debug, Clone, Serialize)]
+pub struct SubscribeResult {
+    pub success: bool,
+    pub error: Option<String>,
 }
 
-fn fetch_recent_logs(newest: u32, source: &str) -> Vec<LogEntry> {
+/// Shared state for managing the log subscription background task.
+pub struct LogSubscription {
+    pub cancel_flag: Arc<AtomicBool>,
+    pub active: Mutex<bool>,
+}
+
+impl Default for LogSubscription {
+    fn default() -> Self {
+        Self {
+            cancel_flag: Arc::new(AtomicBool::new(false)),
+            active: Mutex::new(false),
+        }
+    }
+}
+
+fn to_level(entry_type: &str) -> String {
+    let v = entry_type.to_lowercase();
+    if v.contains("error") {
+        "Error".to_string()
+    } else if v.contains("warn") {
+        "Warning".to_string()
+    } else if v.contains("information") || v.contains("info") {
+        "Information".to_string()
+    } else {
+        "Unknown".to_string()
+    }
+}
+
+async fn get_recent_logs_inner(newest: u32, source: &str) -> Vec<LogEntry> {
     let script = format!(
         "$ErrorActionPreference = 'Stop'; \
-        $items = Get-EventLog -LogName Application -Newest {} -Source '{}'; \
-        $items | Select-Object TimeGenerated, EntryType, Source, Message | ConvertTo-Json -Depth 3",
+         $items = Get-EventLog -LogName Application -Newest {} -Source '{}'; \
+         $items | Select-Object TimeGenerated, EntryType, Source, Message | ConvertTo-Json -Depth 3",
         newest, source
     );
 
-    let output = Command::new("powershell.exe")
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            &script,
-        ])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output();
+    let res = exec_file(
+        "powershell.exe",
+        &["-NoProfile", "-NonInteractive", "-Command", &script],
+        20_000,
+    )
+    .await;
 
-    let out = match output {
-        Ok(o) => o,
-        Err(_) => return Vec::new(),
-    };
-
-    if !out.status.success() {
+    if res.exit_code != 0 {
         return Vec::new();
     }
 
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    let parsed: Result<serde_json::Value, _> = serde_json::from_str(&stdout);
-
-    let mut entries = Vec::new();
-    if let Ok(val) = parsed {
-        let items = if let Some(arr) = val.as_array() {
-            arr.clone()
-        } else if val.is_object() {
-            vec![val]
-        } else {
-            Vec::new()
-        };
-
-        for i in items {
-            let obj = match i.as_object() {
-                Some(o) => o,
-                None => continue,
-            };
-
-            let time = obj.get("TimeGenerated")
-                .and_then(|t| t.get("value"))
-                .and_then(|v| v.as_str())
-                .or_else(|| obj.get("TimeGenerated").and_then(|v| v.as_str()))
-                .unwrap_or("")
-                .to_string();
-
-            let entry_type = obj.get("EntryType").and_then(|v| v.as_str());
-
-            let source_str = obj.get("Source").and_then(|v| v.as_str()).map(|s| s.to_string());
-
-            let message = obj.get("Message").and_then(|v| v.as_str()).unwrap_or("").to_string();
-
-            entries.push(LogEntry {
-                time,
-                level: to_level(entry_type),
-                source: source_str,
-                message,
-            });
-        }
-    }
-    entries
+    parse_log_json(&res.stdout)
 }
 
-#[tauri::command]
-pub async fn logs_get_recent(newest: Option<u32>, source: Option<String>) -> Result<Vec<LogEntry>, String> {
-    let n = newest.unwrap_or(100);
-    let s = source.unwrap_or_else(|| "BalanceAgentService".to_string());
-    Ok(fetch_recent_logs(n, &s))
+fn parse_log_json(stdout: &str) -> Vec<LogEntry> {
+    let trimmed = stdout.trim();
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+
+    let parsed: serde_json::Value = match serde_json::from_str(trimmed) {
+        Ok(v) => v,
+        Err(_) => return Vec::new(),
+    };
+
+    let items = match &parsed {
+        serde_json::Value::Array(arr) => arr.clone(),
+        obj @ serde_json::Value::Object(_) => vec![obj.clone()],
+        _ => return Vec::new(),
+    };
+
+    items
+        .iter()
+        .filter_map(|item| {
+            let obj = item.as_object()?;
+            Some(LogEntry {
+                time: obj
+                    .get("TimeGenerated")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string(),
+                level: to_level(
+                    obj.get("EntryType")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or(""),
+                ),
+                source: obj.get("Source").and_then(|v| v.as_str()).map(|s| s.to_string()),
+                message: obj
+                    .get("Message")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string(),
+            })
+        })
+        .collect()
 }
 
 fn fingerprint(entry: &LogEntry) -> String {
-    format!("{}::{}::{}::{}", entry.time, entry.level, entry.source.as_deref().unwrap_or(""), entry.message)
-}
-
-#[derive(Serialize)]
-pub struct SubscribeResponse {
-    pub success: bool,
+    format!(
+        "{}::{}::{}::{}",
+        entry.time,
+        entry.level,
+        entry.source.as_deref().unwrap_or(""),
+        entry.message
+    )
 }
 
 #[tauri::command]
-pub async fn logs_subscribe(app: AppHandle, interval_ms: Option<u64>, source: Option<String>) -> Result<SubscribeResponse, String> {
-    // Basic implementation: span a background task that polls and emits.
-    // In a real app we might need to track subscribers, but here we just spawn it.
-    IS_SUBSCRIBED.store(true, Ordering::SeqCst);
-    let interval = interval_ms.unwrap_or(3000).max(1000);
+pub async fn get_recent_logs(
+    newest: Option<u32>,
+    source: Option<String>,
+) -> Vec<LogEntry> {
+    let n = newest.unwrap_or(100);
     let s = source.unwrap_or_else(|| "BalanceAgentService".to_string());
+    get_recent_logs_inner(n, &s).await
+}
 
-    tauri::async_runtime::spawn(async move {
-        let mut last_fp = String::new();
+#[tauri::command]
+pub async fn subscribe_logs(
+    app_handle: AppHandle,
+    sub: tauri::State<'_, LogSubscription>,
+    interval_ms: Option<u64>,
+    source: Option<String>,
+) -> Result<SubscribeResult, String> {
+    // Cancel any existing subscription
+    sub.cancel_flag.store(true, Ordering::SeqCst);
+    // Brief delay so the old task can exit
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+
+    let interval = std::cmp::max(1000, interval_ms.unwrap_or(3000));
+    let src = source.unwrap_or_else(|| "BalanceAgentService".to_string());
+
+    // Reset cancel flag
+    sub.cancel_flag.store(false, Ordering::SeqCst);
+    let cancel = Arc::clone(&sub.cancel_flag);
+
+    {
+        let mut active = sub.active.lock().await;
+        *active = true;
+    }
+
+    let handle = app_handle.clone();
+    // Removed unused sub_active
+
+    tokio::spawn(async move {
+        let mut last_fingerprint: Option<String> = None;
+
         loop {
-            if !IS_SUBSCRIBED.load(Ordering::SeqCst) {
+            if cancel.load(Ordering::SeqCst) {
                 break;
             }
-            sleep(Duration::from_millis(interval)).await;
-            if !IS_SUBSCRIBED.load(Ordering::SeqCst) {
+
+            tokio::time::sleep(std::time::Duration::from_millis(interval)).await;
+
+            if cancel.load(Ordering::SeqCst) {
                 break;
             }
-            
-            let recent = fetch_recent_logs(25, &s);
+
+            let recent = get_recent_logs_inner(25, &src).await;
             if recent.is_empty() {
                 continue;
             }
 
-            let newest = &recent[0];
-            let fp = fingerprint(newest);
-            
-            if fp == last_fp {
+            let newest_fp = fingerprint(&recent[0]);
+            if last_fingerprint.as_deref() == Some(&newest_fp) {
                 continue;
             }
-            
-            last_fp = fp;
-            let _ = app.emit("logs:new-entries", recent);
+
+            last_fingerprint = Some(newest_fp);
+            let _ = handle.emit("logs:new-entries", &recent);
         }
     });
 
-    Ok(SubscribeResponse { success: true })
+    Ok(SubscribeResult { success: true, error: None })
 }
 
 #[tauri::command]
-pub async fn logs_unsubscribe() -> Result<SubscribeResponse, String> {
-    IS_SUBSCRIBED.store(false, Ordering::SeqCst);
-    Ok(SubscribeResponse { success: true })
+pub async fn unsubscribe_logs(
+    sub: tauri::State<'_, LogSubscription>,
+) -> Result<SubscribeResult, String> {
+    sub.cancel_flag.store(true, Ordering::SeqCst);
+    {
+        let mut active = sub.active.lock().await;
+        *active = false;
+    }
+    Ok(SubscribeResult { success: true, error: None })
 }

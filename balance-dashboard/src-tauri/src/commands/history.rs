@@ -1,111 +1,150 @@
 use serde::{Deserialize, Serialize};
-use std::fs;
-use std::path::PathBuf;
-use tauri::{AppHandle, Manager};
-use tauri_plugin_dialog::DialogExt;
+use tauri::Manager;
 
-#[derive(Serialize, Deserialize, Clone)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BalanceRecord {
     pub id: String,
+    #[serde(rename = "balanceName")]
     pub balance_name: String,
     pub weight: f64,
     pub unit: String,
     pub timestamp: String,
 }
 
-fn get_history_file(app: &AppHandle) -> PathBuf {
-    app.path().app_data_dir().unwrap().join("balance_history.json")
-}
-
-#[tauri::command]
-pub async fn history_get(app: AppHandle) -> Result<Vec<BalanceRecord>, String> {
-    let file = get_history_file(&app);
-    if !file.exists() {
-        return Ok(Vec::new());
-    }
-    let raw = fs::read_to_string(&file).map_err(|e| e.to_string())?;
-    let records: Vec<BalanceRecord> = serde_json::from_str(&raw).unwrap_or_default();
-    Ok(records)
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AddRecordPayload {
+    #[serde(rename = "balanceName")]
     pub balance_name: String,
     pub weight: f64,
     pub unit: String,
     pub timestamp: String,
 }
 
-#[tauri::command]
-pub async fn history_add(app: AppHandle, record: AddRecordPayload) -> Result<Option<BalanceRecord>, String> {
-    let file = get_history_file(&app);
-    let mut records: Vec<BalanceRecord> = if file.exists() {
-        let raw = fs::read_to_string(&file).unwrap_or_default();
-        serde_json::from_str(&raw).unwrap_or_default()
-    } else {
-        if let Some(dir) = file.parent() {
-            let _ = fs::create_dir_all(dir);
-        }
-        Vec::new()
-    };
+fn history_file_path(app_handle: &tauri::AppHandle) -> std::path::PathBuf {
+    let data_dir = app_handle
+        .path()
+        .app_data_dir()
+        .unwrap_or_else(|_| std::env::temp_dir());
+    data_dir.join("balance_history.json")
+}
 
-    let is_duplicate = records.iter().any(|r| r.timestamp == record.timestamp && r.balance_name == record.balance_name);
+async fn read_records(path: &std::path::Path) -> Vec<BalanceRecord> {
+    match tokio::fs::read_to_string(path).await {
+        Ok(raw) => serde_json::from_str(&raw).unwrap_or_default(),
+        Err(_) => Vec::new(),
+    }
+}
+
+#[tauri::command]
+pub async fn get_history(app_handle: tauri::AppHandle) -> Vec<BalanceRecord> {
+    let path = history_file_path(&app_handle);
+    read_records(&path).await
+}
+
+#[tauri::command]
+pub async fn add_history_record(
+    app_handle: tauri::AppHandle,
+    record: AddRecordPayload,
+) -> Result<Option<BalanceRecord>, String> {
+    let path = history_file_path(&app_handle);
+
+    // Ensure parent directory exists
+    if let Some(parent) = path.parent() {
+        let _ = tokio::fs::create_dir_all(parent).await;
+    }
+
+    let mut records = read_records(&path).await;
+
+    // Deduplicate by timestamp + balanceName
+    let is_duplicate = records
+        .iter()
+        .any(|r| r.timestamp == record.timestamp && r.balance_name == record.balance_name);
     if is_duplicate {
         return Ok(None);
     }
 
-    // Generate pseudo-random ID like Date.now() + Math.random().toString(36)
-    let id = format!(
-        "{}{}",
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis(),
-        "rust" // simple suffix
-    );
-
     let new_record = BalanceRecord {
-        id,
+        id: format!(
+            "{}{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis(),
+            rand_id_suffix()
+        ),
         balance_name: record.balance_name,
         weight: record.weight,
         unit: record.unit,
         timestamp: record.timestamp,
     };
 
+    // Prepend
     records.insert(0, new_record.clone());
 
-    let serialized = serde_json::to_string_pretty(&records).unwrap();
-    fs::write(&file, serialized).map_err(|e| e.to_string())?;
+    let json = serde_json::to_string_pretty(&records)
+        .map_err(|e| format!("Serialization error: {}", e))?;
+    tokio::fs::write(&path, json)
+        .await
+        .map_err(|e| format!("Write error: {}", e))?;
 
     Ok(Some(new_record))
 }
 
 #[tauri::command]
-pub async fn history_clear(app: AppHandle) -> Result<(), String> {
-    let file = get_history_file(&app);
-    if file.exists() {
-        fs::remove_file(file).map_err(|e| e.to_string())?;
+pub async fn clear_history(app_handle: tauri::AppHandle) -> Result<(), String> {
+    let path = history_file_path(&app_handle);
+    if path.exists() {
+        tokio::fs::remove_file(&path)
+            .await
+            .map_err(|e| format!("Delete error: {}", e))?;
     }
     Ok(())
 }
 
 #[tauri::command]
-pub async fn history_export(app: AppHandle) -> Result<bool, String> {
-    let records = history_get(app.clone()).await?;
+pub async fn export_history_csv(app_handle: tauri::AppHandle) -> Result<bool, String> {
+    let path = history_file_path(&app_handle);
+    let records = read_records(&path).await;
+
     if records.is_empty() {
         return Ok(false);
     }
 
-    let file_path = app.dialog().file().add_filter("CSV Files", &["csv"]).set_title("Exporter les enregistrements").set_file_name("balance_history.csv").blocking_save_file();
+    // Use tauri-plugin-dialog for save dialog
+    use tauri_plugin_dialog::DialogExt;
 
-    if let Some(path) = file_path {
-        let mut rows = String::from("ID,Balance,Weight,Unit,Timestamp\n");
-        for r in records {
-            rows.push_str(&format!("\"{}\",\"{}\",\"{}\",\"{}\",\"{}\"\n", r.id, r.balance_name, r.weight, r.unit, r.timestamp));
+    let file_path = app_handle
+        .dialog()
+        .file()
+        .set_title("Exporter les enregistrements")
+        .set_file_name("balance_history.csv")
+        .add_filter("CSV Files", &["csv"])
+        .blocking_save_file();
+
+    match file_path {
+        Some(path) => {
+            let mut csv = String::from("ID,Balance,Weight,Unit,Timestamp\n");
+            for r in &records {
+                csv.push_str(&format!(
+                    "\"{}\",\"{}\",\"{}\",\"{}\",\"{}\"\n",
+                    r.id, r.balance_name, r.weight, r.unit, r.timestamp
+                ));
+            }
+            std::fs::write(path.as_path().unwrap(), &csv)
+                .map_err(|e| format!("Write CSV error: {}", e))?;
+            Ok(true)
         }
-        if fs::write(path.into_path().unwrap(), rows).is_ok() {
-            return Ok(true);
-        }
+        None => Ok(false),
     }
+}
 
-    Ok(false)
+fn rand_id_suffix() -> String {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    std::time::SystemTime::now().hash(&mut hasher);
+    std::thread::current().id().hash(&mut hasher);
+    let n = hasher.finish();
+    // Convert to base36-like suffix
+    format!("{:x}", n % 0xFFFFFFF)
 }

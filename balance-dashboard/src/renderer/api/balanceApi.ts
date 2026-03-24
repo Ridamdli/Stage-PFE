@@ -1,82 +1,91 @@
+// Typed wrappers around Tauri invoke() calls.
+// This file replaces the Electron window.api.* calls with Tauri's invoke().
+
 import { invoke } from '@tauri-apps/api/core'
-import { listen } from '@tauri-apps/api/event'
+import { listen, type UnlistenFn } from '@tauri-apps/api/event'
+import { COMMANDS } from '@/shared/tauriCommands'
+import type {
+  ServiceStatus,
+  ServiceResult,
+  IniReadResult,
+  WriteResult,
+  ApiResponse,
+  ComPortInfo,
+  ComPortTestResult,
+  LogEntry,
+  BalanceRecord,
+} from '@/shared/types'
 
 export const balanceApi = {
   service: {
-    status: (serviceName?: string) => invoke<{ name?: string; state: string }>('service_status', { serviceName }),
-    start: (serviceName?: string) => invoke<{ success: boolean; error?: string }>('service_start', { serviceName }),
-    stop: (serviceName?: string) => invoke<{ success: boolean; error?: string }>('service_stop', { serviceName }),
-    restart: (serviceName?: string) => invoke<{ success: boolean; error?: string }>('service_restart', { serviceName }),
-    install: () => invoke<{ success: boolean; error?: string }>('service_install'),
+    status: () => invoke<ServiceStatus>(COMMANDS.service.status),
+    start: () => invoke<ServiceResult>(COMMANDS.service.start),
+    stop: () => invoke<ServiceResult>(COMMANDS.service.stop),
+    restart: () => invoke<ServiceResult>(COMMANDS.service.restart),
+    install: () => invoke<ServiceResult>(COMMANDS.service.install),
   },
   config: {
-    read: (configPath?: string) => invoke<{ path: string; raw: string; data: Record<string, unknown> }>('config_read', { configPath }),
-    write: (payload: { path: string; data: Record<string, unknown> }) => invoke<{ success: boolean; error?: string }>('config_write', { data: payload.data }),
+    read: () => invoke<IniReadResult>(COMMANDS.config.read),
+    write: (payload: { data: Record<string, unknown> }) =>
+      invoke<WriteResult>(COMMANDS.config.write, { data: payload.data }),
   },
   comPorts: {
-    list: () => invoke<unknown[]>('com_ports_list'),
-    test: (payload: { path: string; baudRate?: number }) => invoke<{ success: boolean; error?: string }>('com_ports_test', { portPath: payload.path, options: { baudRate: payload.baudRate } }),
+    list: () => invoke<ComPortInfo[]>(COMMANDS.comPorts.list),
+    test: (payload: { path: string; baudRate?: number }) =>
+      invoke<ComPortTestResult>(COMMANDS.comPorts.test, {
+        path: payload.path,
+        baudRate: payload.baudRate,
+      }),
   },
   network: {
-    getIps: () => invoke<string[]>('network_get_ips'),
+    getIps: () => invoke<string[]>(COMMANDS.network.getIps),
   },
   balance: {
-    getHealth: async () => {
-      const cfg = await invoke<{ data: { api?: { host?: string; port?: number } } }>('config_read');
-      const host = cfg.data?.api?.host || 'localhost';
-      const port = cfg.data?.api?.port || 5001;
-      const controller = new AbortController();
-      const id = setTimeout(() => controller.abort(), 5000);
-      try {
-        const res = await fetch(`http://${host}:${port}/api/health`, { signal: controller.signal });
-        clearTimeout(id);
-        const body = await res.json().catch(() => ({}));
-        return { ok: res.ok, body, status: res.status };
-      } catch (err) {
-        clearTimeout(id);
-        return { ok: false, body: { message: err instanceof Error ? err.message : String(err) }, status: 500 };
-      }
-    },
-    getWeight: async () => {
-      const cfg = await invoke<{ data: { api?: { host?: string; port?: number } } }>('config_read');
-      const host = cfg.data?.api?.host || 'localhost';
-      const port = cfg.data?.api?.port || 5001;
-      const controller = new AbortController();
-      const id = setTimeout(() => controller.abort(), 5000);
-      try {
-        const res = await fetch(`http://${host}:${port}/api/balance/reception`, { signal: controller.signal });
-        clearTimeout(id);
-        const body = await res.json().catch(() => ({}));
-        return { ok: res.ok, body, status: res.status };
-      } catch (err) {
-        clearTimeout(id);
-        return { ok: false, body: { message: err instanceof Error ? err.message : String(err) }, status: 500 };
-      }
-    },
+    getHealth: () => invoke<ApiResponse>(COMMANDS.balance.getHealth),
+    getWeight: () => invoke<ApiResponse>(COMMANDS.balance.getWeight),
   },
   logs: {
-    getRecent: (payload?: { newest?: number; source?: string }) => invoke<unknown[]>('logs_get_recent', payload || {}),
-    subscribe: (payload?: { intervalMs?: number; source?: string }) => invoke<{ success: boolean }>('logs_subscribe', payload || {}),
-    unsubscribe: () => invoke<{ success: boolean }>('logs_unsubscribe'),
-    onNewEntries: (listener: (payload: unknown) => void) => {
-      let unlistenFn: (() => void) | null = null;
-      let isCancelled = false;
-      listen<unknown>('logs:new-entries', (event) => {
-        if (!isCancelled) listener(event.payload);
-      }).then(unlisten => {
-        if (isCancelled) unlisten();
-        else unlistenFn = unlisten;
-      });
+    getRecent: (payload?: { newest?: number; source?: string }) =>
+      invoke<LogEntry[]>(COMMANDS.logs.getRecent, {
+        newest: payload?.newest,
+        source: payload?.source,
+      }),
+    subscribe: (payload?: { intervalMs?: number; source?: string }) =>
+      invoke<{ success: boolean; error?: string }>(COMMANDS.logs.subscribe, {
+        intervalMs: payload?.intervalMs,
+        source: payload?.source,
+      }),
+    unsubscribe: () =>
+      invoke<{ success: boolean; error?: string }>(COMMANDS.logs.unsubscribe),
+    onNewEntries: (listener: (payload: LogEntry[]) => void): UnlistenFn | (() => void) => {
+      let unlisten: UnlistenFn | null = null
+      listen<LogEntry[]>(COMMANDS.logs.newEntries, (event) => {
+        listener(event.payload)
+      }).then((fn) => {
+        unlisten = fn
+      })
+      // Return a synchronous cleanup function
       return () => {
-        isCancelled = true;
-        if (unlistenFn) unlistenFn();
-      };
+        if (unlisten) unlisten()
+      }
     },
   },
+  updater: {
+    // Updater is handled separately via @tauri-apps/plugin-updater
+    // These stubs maintain API compatibility for any existing callers
+    check: async () => ({ message: 'Use @tauri-apps/plugin-updater directly' }),
+    startDownload: async () => {},
+    quitAndInstall: async () => {},
+    onCanAvailable: (_listener: (payload: { update: boolean; version: string; newVersion?: string }) => void) => () => {},
+    onError: (_listener: (payload: { message?: string; error?: Error }) => void) => () => {},
+    onDownloadProgress: (_listener: (payload: unknown) => void) => () => {},
+    onDownloaded: (_listener: () => void) => () => {},
+  },
   history: {
-    get: () => invoke<unknown[]>('history_get'),
-    add: (record: { balanceName: string; weight: number; unit: string; timestamp: string }) => invoke<unknown>('history_add', { record }),
-    clear: () => invoke<void>('history_clear'),
-    export: () => invoke<boolean>('history_export'),
+    get: () => invoke<BalanceRecord[]>(COMMANDS.history.get),
+    add: (record: { balanceName: string; weight: number; unit: string; timestamp: string }) =>
+      invoke<BalanceRecord | null>(COMMANDS.history.add, { record }),
+    clear: () => invoke<void>(COMMANDS.history.clear),
+    export: () => invoke<boolean>(COMMANDS.history.export),
   },
 }

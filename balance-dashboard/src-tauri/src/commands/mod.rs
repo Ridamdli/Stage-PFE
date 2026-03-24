@@ -1,7 +1,6 @@
-pub mod utils;
 pub mod service;
 pub mod config;
-pub mod com_ports;
+pub mod api;
 pub mod logs;
 pub mod history;
-pub mod network;
+pub mod com_ports;

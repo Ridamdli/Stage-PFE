@@ -6,7 +6,7 @@
 ; ---------------------------------------------------------
 ; INSTALL HOOKS
 ; ---------------------------------------------------------
-!macro customInstall
+!macro NSIS_HOOK_POSTINSTALL
 
   ; --- 1. Create service directory ---
   CreateDirectory "C:\inetpub\SDI"
@@ -69,10 +69,7 @@
 !macroend
 
 
-; ---------------------------------------------------------
-; UNINSTALL HOOKS
-; ---------------------------------------------------------
-!macro customUnInstall
+!macro NSIS_HOOK_PREUNINSTALL
 
   ; --- 1. Stop the service ---
   nsExec::ExecToLog 'sc stop BalanceAgentService'
