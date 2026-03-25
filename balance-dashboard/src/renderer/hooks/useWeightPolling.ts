@@ -13,7 +13,7 @@ export function useWeightPolling(intervalMs = 1000) {
 
   useEffect(() => {
     let isActive = true
-    let timeoutId: NodeJS.Timeout | null = null
+    let timeoutId: ReturnType<typeof setTimeout> | null = null
 
     const poll = async () => {
       try {

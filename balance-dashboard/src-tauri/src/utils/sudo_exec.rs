@@ -29,7 +29,7 @@ pub async fn sudo_exec(command: &str, timeout_ms: u64) -> Result<String, String>
     let ps_path_str = ps_path.to_string_lossy().to_string();
 
     let ps_command = format!(
-        "Start-Process powershell.exe -ArgumentList \"-NoProfile -ExecutionPolicy Bypass -File `\"{}`\"\" -Verb RunAs -WindowStyle Hidden -Wait",
+        "Start-Process powershell.exe -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', '{}' -Verb RunAs -WindowStyle Hidden -Wait",
         ps_path_str
     );
 

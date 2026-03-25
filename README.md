@@ -1,46 +1,37 @@
 # Industrial Weighing System ⚖️
 
-A comprehensive solution for real-time industrial weighing, consisting of a robust Windows background service and a modern Electron-based monitoring dashboard.
+A professional solution for real-time industrial weighing, featuring a robust Windows background service and a modern Tauri-based monitoring dashboard.
 
 ## 🚀 Overview
 
-The **Industrial Weighing System** is designed to bridge the gap between physical industrial scales and digital processing systems. It captures weight measurements from serial/RJ45-connected scales and provides a high-performance interface for monitoring, configuration, and service management.
+The **Industrial Weighing System** bridges the gap between physical industrial scales and digital systems. It captures precision measurements from serial or RJ45-connected scales and provides a high-performance interface for monitoring, configuration, and diagnostics.
 
 ### System Components
 
 | Component | Technology | Description |
 |-----------|------------|-------------|
-| **BalanceAgentService** | .NET (C#) | Background Windows service that handles direct serial communication and exposes a REST API. |
-| **Monitoring Dashboard** | Electron + React | Desktop application for real-time visualization, advanced configuration, and log inspection. |
+| **BalanceAgentService** | .NET (C#) | Background Windows service that handles serial communication and exposes a local REST API. |
+| **Monitoring Dashboard** | Tauri + React | Lightweight desktop application for real-time visualization, configuration, and logs. |
 
 ---
 
 ## ✨ Key Features
 
-### 📊 Real-time Monitoring
-- **Live Gauge**: High-contrast, industrial-grade weight display with unit precision.
-- **Historical Chart**: 60-second rolling history of weight measurements for trend analysis.
-- **Status Indicators**: Instant visual feedback on service and scale connectivity.
-
-### 🛠️ Service Management
-- **One-Click Controls**: Start, stop, and restart the Windows service directly from the UI.
-- **Service Installer**: Integrated wizard to install/re-install the background service automatically.
-- **Auto-Elevation**: Handles UAC requests to ensure administrative tasks perform reliably.
-
-### ⚙️ Configuration & Diagnostics
-- **INI Manager**: User-friendly editor for the `balances.ini` configuration file.
-- **COM Port Detector**: Integrated scanner to identify and test active system serial ports.
-- **Log Viewer**: Real-time streaming of Windows Event Log entries filtered for the system.
+- **Real-time Monitoring**: High-contrast weight gauge and 60-second rolling history chart.
+- **Service Management**: Start, Stop, and Restart the Windows service directly from the UI with minimal UAC prompts.
+- **Config Editor**: User-friendly interface for managing `balances.ini`.
+- **Diagnostics**: Integrated COM port scanner and real-time Windows Event Log streaming.
+- **Auto-Updater**: Secure, signed update delivery system.
 
 ---
 
 ## 🛠️ Tech Stack
 
-- **Dashboard**: Electron, Vite, React, TypeScript.
-- **Styling**: Tailwind CSS, Shadcn UI, Lucide Icons.
-- **State Management**: Zustand.
 - **Backend Service**: .NET (C#) Windows Service.
-- **Communication**: Electron IPC + REST API.
+- **Dashboard Desktop Layer**: Rust (Tauri v2).
+- **Dashboard UI Layer**: React, TypeScript, Vite.
+- **Styling**: Tailwind CSS, Shadcn UI.
+- **State Management**: Zustand.
 
 ---
 
@@ -48,59 +39,31 @@ The **Industrial Weighing System** is designed to bridge the gap between physica
 
 ### Prerequisites
 
-- **OS**: Windows 10/11 (Administrator privileges required).
-- **Scale**: Serial or RJ45-connected industrial scale.
-- **Runtime**: Node.js (for development), .NET Framework (for service).
+- **OS**: Windows 10/11 (Architecture x64).
+- **Hardware**: Serial or RJ45-connected industrial scale.
+- **Dev Env**: Node.js 18+, Rust (latest stable).
 
-### Development Setup
+### Installation
 
-1. **Clone the repository**:
-   ```bash
-   git clone https://github.com/Ridamdli/Industrial-Weighing-Dashboard-ElectronV.git
-   cd BalanceAgentService/balance-dashboard
-   ```
-
-2. **Install dependencies**:
-   ```bash
-   npm install
-   ```
-
-3. **Start the development server**:
-   ```bash
-   npm run dev
-   ```
-
-### Production Build
-
-To package the application into a Windows installer:
-```bash
-npm run build
-npm run package
-```
-The installer will be generated in `release/`.
+1. Clone the repository.
+2. The service is managed via the dashboard's **Assistant d'Installation**.
+3. For development, see the [Dashboard README](./balance-dashboard/README.md).
 
 ---
 
 ## 📂 Project Structure
 
-```bash
-├── BalanceAgentService.exe  # Compiled Windows service
-├── install.bat              # Manual installation script
-├── balances.ini             # System configuration
-└── balance-dashboard/       # Electron Dashboard Source
-    ├── electron/            # Main & Preload processes
-    ├── src/                 # React Renderer (UI Code)
-    └── package.json         # Project dependencies
+```text
+├── BalanceAgentService.exe  # Compiled Windows service binary
+├── install.bat              # Service registration script
+├── balances.ini             # System configuration file
+└── balance-dashboard/       # Tauri Dashboard Source
+    ├── src-tauri/           # Rust backend code (Tauri)
+    └── src/                 # React frontend code (UI)
 ```
-
----
-
-## 📞 Support & Logging
-
-The system logs all significant events to the **Windows Event Viewer**. Filter by the source `BalanceAgentService` to troubleshoot connectivity or scale communication issues.
 
 ---
 
 ## 📄 License
 
-MIT License - Copyright (c) 2026 Industrial Weighing Solutions.
+Copyright © 2026 Industrial Weighing Solutions. All rights reserved.

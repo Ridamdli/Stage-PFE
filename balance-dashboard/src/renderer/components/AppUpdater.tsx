@@ -36,15 +36,18 @@ export function AppUpdater() {
         setStatus('not-available')
         return
       }
+      let contentLength = 1;
+      let downloadedBytes = 0;
       await update.downloadAndInstall((event) => {
         switch (event.event) {
           case 'Started':
+            contentLength = event.data.contentLength || 1;
+            downloadedBytes = 0;
             setProgress(0)
             break
           case 'Progress': {
-            const total = event.data.contentLength || 1
-            const chunk = event.data.chunkLength || 0
-            setProgress((prev) => Math.min(prev + (chunk / total) * 100, 99))
+            downloadedBytes += event.data.chunkLength || 0;
+            setProgress(Math.min((downloadedBytes / contentLength) * 100, 99))
             break
           }
           case 'Finished':

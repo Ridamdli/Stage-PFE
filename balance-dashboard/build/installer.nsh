@@ -12,8 +12,8 @@
   CreateDirectory "C:\inetpub\SDI"
 
   ; --- 2. Copy BalanceAgentService.exe to service directory ---
-  CopyFiles "$INSTDIR\resources\BalanceAgentService.exe" "C:\inetpub\SDI\BalanceAgentService.exe"
-  CopyFiles "$INSTDIR\resources\install.bat" "C:\inetpub\SDI\install.bat"
+  CopyFiles "$INSTDIR\BalanceAgentService.exe" "C:\inetpub\SDI\BalanceAgentService.exe"
+  CopyFiles "$INSTDIR\install.bat" "C:\inetpub\SDI\install.bat"
 
   ; --- 3. Write balances.ini to SysWOW64 if it does not already exist ---
   IfFileExists "C:\Windows\SysWOW64\balances.ini" ini_exists ini_missing

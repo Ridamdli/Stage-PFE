@@ -1,91 +1,62 @@
-# electron-vite-react
+# Industrial Weighing Dashboard
 
-[![awesome-vite](https://awesome.re/mentioned-badge.svg)](https://github.com/vitejs/awesome-vite)
-![GitHub stars](https://img.shields.io/github/stars/caoxiemeihao/vite-react-electron?color=fa6470)
-![GitHub issues](https://img.shields.io/github/issues/caoxiemeihao/vite-react-electron?color=d8b22d)
-![GitHub license](https://img.shields.io/github/license/caoxiemeihao/vite-react-electron)
-[![Required Node.JS >= 14.18.0 || >=16.0.0](https://img.shields.io/static/v1?label=node&message=14.18.0%20||%20%3E=16.0.0&logo=node.js&color=3f893e)](https://nodejs.org/about/releases)
+The monitoring and management interface for the Industrial Weighing System, built with **Tauri v2**, **React**, and **TypeScript**.
 
-English | [简体中文](README.zh-CN.md)
+## 🚀 Development
 
-## 👀 Overview
+### Prerequisites
 
-📦 Ready out of the box  
-🎯 Based on the official [template-react-ts](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts), project structure will be familiar to you  
-🌱 Easily extendable and customizable  
-💪 Supports Node.js API in the renderer process  
-🔩 Supports C/C++ native addons  
-🐞 Debugger configuration included  
-🖥 Easy to implement multiple windows  
+- [Node.js](https://nodejs.org/) (v18 or higher)
+- [Rust](https://www.rust-lang.org/) (latest stable)
+- [WebView2 Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/) (standard on Windows 10/11)
 
-## 🛫 Quick Setup
+### Setup
 
-```sh
-# clone the project
-git clone https://github.com/electron-vite/electron-vite-react.git
+1. **Install Dependencies**:
+   ```bash
+   npm install
+   ```
 
-# enter the project directory
-cd electron-vite-react
+2. **Run in Development**:
+   ```bash
+   npm run tauri dev
+   ```
 
-# install dependency
-npm install
+3. **Build for Production**:
+   ```bash
+   npm run build
+   ```
+   *Note: This generates a signed Windows installer (`.exe`) in `src-tauri/target/release/bundle/nsis/`.*
 
-# develop
-npm run dev
-```
+---
 
-## 🐞 Debug
+## 🛠 Features
 
-![electron-vite-react-debug.gif](/electron-vite-react-debug.gif)
+- **High-Performance UI**: Fast, native-feeling interface powered by Tauri and Vite.
+- **Secure Service Control**: Communicates with the background service using elevated PowerShell commands via a Rust bridge.
+- **Dynamic Charting**: Real-time weight data visualization using Recharts.
+- **Event Polling**: Efficient log streaming from the Windows Event Log.
 
-## 📂 Directory structure
+---
 
-Familiar React application structure, just with `electron` folder on the top :wink:  
-*Files in this folder will be separated from your React application and built into `dist-electron`*  
+## 📂 Structure
 
-```tree
-├── electron                                 Electron-related code
-│   ├── main                                 Main-process source code
-│   └── preload                              Preload-scripts source code
-│
-├── release                                  Generated after production build, contains executables
-│   └── {version}
-│       ├── {os}-{os_arch}                   Contains unpacked application executable
-│       └── {app_name}_{version}.{ext}       Installer for the application
-│
-├── public                                   Static assets
-└── src                                      Renderer source code, your React application
-```
+- `src/`: React frontend source code.
+  - `renderer/api/`: Typed wrappers for Tauri `invoke()` calls.
+  - `renderer/store/`: Zustand state management for global app state.
+  - `components/`: Reusable UI components.
+- `src-tauri/`: Rust backend and Tauri configuration.
+  - `src/commands/`: Rust implementations of exposed system commands.
+  - `tauri.conf.json`: Main desktop application configuration.
 
-<!--
-## 🚨 Be aware
+---
 
-This template integrates Node.js API to the renderer process by default. If you want to follow **Electron Security Concerns** you might want to disable this feature. You will have to expose needed API by yourself.  
+## 🔒 Security
 
-To get started, remove the option as shown below. This will [modify the Vite configuration and disable this feature](https://github.com/electron-vite/vite-plugin-electron-renderer#config-presets-opinionated).
+This application utilizes Tauri's security model. Direct Node.js integration is disabled in the renderer. All system-level operations (file I/O, service control) are performed via scoped Rust commands.
 
-```diff
-# vite.config.ts
+---
 
-export default {
-  plugins: [
-    ...
--   // Use Node.js API in the Renderer-process
--   renderer({
--     nodeIntegration: true,
--   }),
-    ...
-  ],
-}
-```
--->
+## 📄 License
 
-## 🔧 Additional features
-
-1. electron-updater 👉 [see docs](src/components/update/README.md)
-1. playwright
-
-## ❔ FAQ
-
-- [C/C++ addons, Node.js modules - Pre-Bundling](https://github.com/electron-vite/vite-plugin-electron-renderer#dependency-pre-bundling)
-- [dependencies vs devDependencies](https://github.com/electron-vite/vite-plugin-electron-renderer#dependencies-vs-devdependencies)
+MIT License.

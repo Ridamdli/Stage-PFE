@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useState } from 'react'
 import { check, type Update } from '@tauri-apps/plugin-updater'
 import { relaunch } from '@tauri-apps/plugin-process'
 import Modal from '@/components/update/Modal'
@@ -11,7 +11,7 @@ type VersionInfo = {
   newVersion?: string
 }
 
-const Update = () => {
+const AppUpdate = () => {
   const [checking, setChecking] = useState(false)
   const [updateAvailable, setUpdateAvailable] = useState(false)
   const [versionInfo, setVersionInfo] = useState<VersionInfo>()
@@ -59,15 +59,19 @@ const Update = () => {
     if (!updateHandle) return
 
     try {
+      let contentLength = 1;
+      let downloadedBytes = 0;
+      
       await updateHandle.downloadAndInstall((event) => {
         switch (event.event) {
           case 'Started':
+            contentLength = event.data.contentLength || 1;
+            downloadedBytes = 0;
             setProgressPercent(0)
             break
           case 'Progress': {
-            const total = event.data.contentLength || 1
-            const chunk = event.data.chunkLength || 0
-            setProgressPercent((prev) => Math.min(prev + (chunk / total) * 100, 99))
+            downloadedBytes += event.data.chunkLength || 0;
+            setProgressPercent(Math.min((downloadedBytes / contentLength) * 100, 99))
             break
           }
           case 'Finished':
@@ -130,4 +134,4 @@ const Update = () => {
   )
 }
 
-export default Update
+export default AppUpdate

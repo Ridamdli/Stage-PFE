@@ -9,7 +9,7 @@ export function IniForm() {
   const navigate = useNavigate()
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
-  const [message, setMessage] = useState<{ type: 'success' | 'error', text: string } | null>(null)
+  const [message, setMessage] = useState<{ type: 'success' | 'error' | 'info', text: string } | null>(null)
   
   const [availableIps, setAvailableIps] = useState<string[]>([])
   const [detectingHost, setDetectingHost] = useState(false)
@@ -124,7 +124,7 @@ export function IniForm() {
 
       const res = await balanceApi.config.write(payload)
       if (res.success) {
-        setMessage({ type: 'success', text: 'Configuration sauvegardée avec succès. Veuillez redémarrer le service manuellement si nécessaire.' })
+        setMessage({ type: 'success', text: 'Configuration sauvegardée avec succès. Veuillez redémarrer le service manuellement via le Contrôle du service.' })
       } else {
         setMessage({ type: 'error', text: res.error || 'Erreur lors de la sauvegarde.' })
       }
@@ -149,11 +149,9 @@ export function IniForm() {
       let found = false
       for (const ip of ipsToTest) {
         try {
-          // Trying each IP via native fetch with a short timeout
-          const res = await fetch(`http://${ip}:${config.api_port}/api/health`, {
-            signal: AbortSignal.timeout(1500)
-          })
-          if (res.ok) {
+          // Test IP via the Rust backend to bypass CORS restrictions
+          const isUp = await balanceApi.network.testConnection(ip, parseInt(config.api_port, 10))
+          if (isUp) {
             setConfig(s => ({ ...s, api_host: ip }))
             setMessage({ type: 'success', text: `Hôte API détecté avec succès : ${ip}` })
             found = true
@@ -199,9 +197,13 @@ export function IniForm() {
         {message && (
           <div className={cn(
             "flex items-center gap-3 p-4 rounded-lg text-sm font-medium",
-            message.type === 'error' ? "bg-destructive/10 text-destructive" : "bg-green-500/10 text-green-600 dark:text-green-400"
+            message.type === 'error' ? "bg-destructive/10 text-destructive" :
+            message.type === 'success' ? "bg-green-500/10 text-green-600 dark:text-green-400" :
+            "bg-blue-500/10 text-blue-600 dark:text-blue-400"
           )}>
-            {message.type === 'error' ? <AlertTriangle className="w-5 h-5 shrink-0" /> : <CheckCircle2 className="w-5 h-5 shrink-0" />}
+            {message.type === 'error' ? <AlertTriangle className="w-5 h-5 shrink-0" /> :
+             message.type === 'success' ? <CheckCircle2 className="w-5 h-5 shrink-0" /> :
+             <Loader2 className="w-5 h-5 animate-spin shrink-0" />}
             {message.text}
           </div>
         )}

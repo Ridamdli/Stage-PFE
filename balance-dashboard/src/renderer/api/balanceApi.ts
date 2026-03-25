@@ -39,6 +39,7 @@ export const balanceApi = {
   },
   network: {
     getIps: () => invoke<string[]>(COMMANDS.network.getIps),
+    testConnection: (host: string, port: number) => invoke<boolean>(COMMANDS.network.testConnection, { host, port }),
   },
   balance: {
     getHealth: () => invoke<ApiResponse>(COMMANDS.balance.getHealth),
@@ -76,9 +77,13 @@ export const balanceApi = {
     check: async () => ({ message: 'Use @tauri-apps/plugin-updater directly' }),
     startDownload: async () => {},
     quitAndInstall: async () => {},
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
     onCanAvailable: (_listener: (payload: { update: boolean; version: string; newVersion?: string }) => void) => () => {},
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
     onError: (_listener: (payload: { message?: string; error?: Error }) => void) => () => {},
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
     onDownloadProgress: (_listener: (payload: unknown) => void) => () => {},
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
     onDownloaded: (_listener: () => void) => () => {},
   },
   history: {

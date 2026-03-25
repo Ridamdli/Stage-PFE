@@ -20,6 +20,7 @@ export const COMMANDS = {
   },
   network: {
     getIps: 'get_network_ips',
+    testConnection: 'test_api_connection',
   },
   logs: {
     subscribe: 'subscribe_logs',

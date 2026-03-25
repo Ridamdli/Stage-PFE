@@ -1,5 +1,5 @@
 {
-  "$schema": "https://raw.githubusercontent.com/tauri-apps/tauri/dev/crates/tauri-config-schema/schema.json",
+  "$schema": "https://schema.tauri.app/v2/tauri.schema.json",
   "productName": "Industrial Weighing Dashboard",
   "version": "2.2.0",
   "identifier": "com.balance.industrial-weighing-dashboard",
@@ -48,7 +48,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEMzQzRGQzVBQTJDMEEwN0QKUldSOW9NQ2lXdnpFdzRoWm5sa2I1eVR1YlR2MFhWcTFFekVKc2lNa0dMcVdaeVlRVURhODczNkUK",
       "endpoints": [
         "https://github.com/RidaGrimmer/BalanceAgentDashboard/releases/latest/download/latest.json"
       ]

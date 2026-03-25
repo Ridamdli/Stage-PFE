@@ -111,6 +111,13 @@ pub async fn get_balance_weight() -> ApiResponse {
 }
 
 #[tauri::command]
+pub async fn test_api_connection(host: String, port: u16) -> bool {
+    let url = format!("http://{}:{}/api/health", host, port);
+    let res = get_json(&url, 1500).await;
+    res.ok
+}
+
+#[tauri::command]
 pub async fn get_network_ips() -> Vec<String> {
     let mut ips = Vec::new();
 

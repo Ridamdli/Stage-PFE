@@ -88,7 +88,7 @@ function Layout({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let isActive = true
-    let timeoutId: NodeJS.Timeout | null = null
+    let timeoutId: ReturnType<typeof setTimeout> | null = null
 
     const checkStatus = async () => {
       try {

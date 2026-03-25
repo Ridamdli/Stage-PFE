@@ -140,11 +140,9 @@ export function SetupWizard() {
       let found = false
       for (const ip of ipsToTest) {
         try {
-          // Trying each IP via native fetch with a short timeout
-          const res = await fetch(`http://${ip}:${apiPort}/api/health`, {
-            signal: AbortSignal.timeout(1500)
-          })
-          if (res.ok) {
+          // Test IP via the Rust backend to bypass CORS restrictions
+          const isUp = await balanceApi.network.testConnection(ip, parseInt(apiPort, 10))
+          if (isUp) {
             setApiHost(ip)
             found = true
             break

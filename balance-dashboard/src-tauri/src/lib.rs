@@ -31,6 +31,7 @@ pub fn run() {
             commands::api::get_balance_health,
             commands::api::get_balance_weight,
             commands::api::get_network_ips,
+            commands::api::test_api_connection,
             // Logs
             commands::logs::get_recent_logs,
             commands::logs::subscribe_logs,

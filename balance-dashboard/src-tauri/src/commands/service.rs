@@ -123,26 +123,26 @@ async fn start_service_inner() -> ServiceResult {
         None => return ServiceResult { success: false, error: Some("Service introuvable.".to_string()), name: None },
     };
 
-    // Check if already running
     let current = get_service_status_by_name(&name).await;
     if current == "running" {
         return ServiceResult { success: true, error: None, name: Some(name) };
     }
 
-    let cmd = format!("sc.exe start \"{}\"\r\n", name);
-    if let Err(e) = sudo_exec(&cmd, 20_000).await {
+    let cmd = format!("net start \"{}\"\r\n", name);
+    println!("[ServiceControl] Sending start command: net start {}", name);
+    if let Err(e) = sudo_exec(&cmd, 30_000).await {
+        eprintln!("[ServiceControl] Error starting service: {}", e);
         return ServiceResult { success: false, error: Some(e), name: Some(name) };
     }
 
-    // Poll to confirm
-    for _ in 0..5 {
-        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-        if get_service_status_by_name(&name).await == "running" {
-            break;
-        }
+    // Verify
+    if get_service_status_by_name(&name).await == "running" {
+        println!("[ServiceControl] Service started successfully.");
+        ServiceResult { success: true, error: None, name: Some(name) }
+    } else {
+        eprintln!("[ServiceControl] Service failed to start.");
+        ServiceResult { success: false, error: Some("Le service n'a pas pu démarrer correctement.".into()), name: Some(name) }
     }
-
-    ServiceResult { success: true, error: None, name: Some(name) }
 }
 
 #[tauri::command]
@@ -179,52 +179,23 @@ async fn stop_service_inner() -> ServiceResult {
         return ServiceResult { success: true, error: None, name: Some(name) };
     }
 
-    // Get PID before stopping
-    let query_ex = exec_file("sc.exe", &["queryex", &name], 10_000).await;
-    let pid = parse_service_pid(&query_ex.stdout);
+    // `net stop` naturally blocks until the service is fully stopped
+    let stop_script = format!("net stop \"{}\"\r\n", name);
+    println!("[ServiceControl] Sending stop command: net stop {}", name);
 
-    // Build comprehensive stop script (mirrors serviceManager.ts)
-    let mut stop_script = format!(
-        "sc.exe failure \"{}\" reset= 0 actions= \"\"\r\n\
-         sc.exe stop \"{}\"\r\n\
-         $waited = 0\r\n\
-         $stopped = $false\r\n\
-         while ($waited -lt 15) {{\r\n\
-           Start-Sleep -Seconds 1\r\n\
-           $waited++\r\n\
-           $state = (sc.exe query \"{}\" | Select-String \"STATE\").ToString()\r\n\
-           if ($state -match \"STOPPED\") {{ $stopped = $true; break }}\r\n\
-         }}\r\n\
-         if (-not $stopped) {{\r\n",
-        name, name, name
-    );
-
-    if let Some(pid_val) = pid {
-        stop_script.push_str(&format!(
-            "  Stop-Process -Id {} -Force -ErrorAction SilentlyContinue\r\n",
-            pid_val
-        ));
-    }
-
-    stop_script.push_str(
-        "  Get-Process -Name \"BalanceAgentService\" -ErrorAction SilentlyContinue | Stop-Process -Force\r\n\
-         Get-Process -Name \"BalenceAgentService\" -ErrorAction SilentlyContinue | Stop-Process -Force\r\n\
-         }\r\n"
-    );
-
-    stop_script.push_str(&format!(
-        "sc.exe failure \"{}\" reset= 86400 actions= restart/5000/restart/5000/restart/5000\r\n",
-        name
-    ));
-
-    match sudo_exec(&stop_script, 30_000).await {
-        Ok(_) => ServiceResult { success: true, error: None, name: Some(name) },
+    match sudo_exec(&stop_script, 45_000).await {
+        Ok(_) => {
+            println!("[ServiceControl] Service stopped successfully.");
+            ServiceResult { success: true, error: None, name: Some(name) }
+        },
         Err(e) => {
-            // Check if it actually stopped despite script error
+            eprintln!("[ServiceControl] Error stopping service (script failed): {}", e);
             let final_status = get_service_status_by_name(&name).await;
             if final_status == "stopped" {
+                println!("[ServiceControl] Service is stopped despite script error.");
                 ServiceResult { success: true, error: None, name: Some(name) }
             } else {
+                eprintln!("[ServiceControl] Service failed to stop.");
                 ServiceResult { success: false, error: Some(e), name: Some(name) }
             }
         }
@@ -263,59 +234,27 @@ async fn restart_service_inner() -> ServiceResult {
     let status = get_service_status_by_name(&name).await;
 
     if status == "running" || status == "unknown" {
-        // Get PID
-        let query_ex = exec_file("sc.exe", &["queryex", &name], 10_000).await;
-        let pid = parse_service_pid(&query_ex.stdout);
-
-        // Build comprehensive restart script (mirrors serviceManager.ts)
-        let mut restart_script = format!(
-            "sc.exe failure \"{}\" reset= 0 actions= \"\"\r\n\
-             sc.exe stop \"{}\"\r\n\
-             $waited = 0\r\n\
-             $stopped = $false\r\n\
-             while ($waited -lt 15) {{\r\n\
-               Start-Sleep -Seconds 1\r\n\
-               $waited++\r\n\
-               $state = (sc.exe query \"{}\" | Select-String \"STATE\").ToString()\r\n\
-               if ($state -match \"STOPPED\") {{ $stopped = $true; break }}\r\n\
-             }}\r\n\
-             if (-not $stopped) {{\r\n",
-            name, name, name
-        );
-
-        if let Some(pid_val) = pid {
-            restart_script.push_str(&format!(
-                "  Stop-Process -Id {} -Force -ErrorAction SilentlyContinue\r\n",
-                pid_val
-            ));
-        }
-
-        restart_script.push_str(
-            "  Get-Process -Name \"BalanceAgentService\" -ErrorAction SilentlyContinue | Stop-Process -Force\r\n\
-             Get-Process -Name \"BalenceAgentService\" -ErrorAction SilentlyContinue | Stop-Process -Force\r\n\
-             }\r\n"
-        );
-
-        restart_script.push_str(&format!(
-            "sc.exe failure \"{}\" reset= 86400 actions= restart/5000/restart/5000/restart/5000\r\n\
-             Start-Sleep -Seconds 1\r\n\
-             sc.exe start \"{}\"\r\n",
+        // Build robust restart script: Wait for full stop, delay, then start
+        let restart_script = format!(
+            "net stop \"{}\"\r\n\
+             Start-Sleep -Milliseconds 1000\r\n\
+             net start \"{}\"\r\n",
             name, name
-        ));
+        );
+        println!("[ServiceControl] Sending restart sequence: stop -> wait -> start");
 
-        if let Err(e) = sudo_exec(&restart_script, 40_000).await {
+        if let Err(e) = sudo_exec(&restart_script, 60_000).await {
+            eprintln!("[ServiceControl] Error during restart sequence: {}", e);
             return ServiceResult { success: false, error: Some(e), name: Some(name) };
         }
 
-        // Poll to confirm restart
-        for _ in 0..5 {
-            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-            if get_service_status_by_name(&name).await == "running" {
-                break;
-            }
+        if get_service_status_by_name(&name).await == "running" {
+            println!("[ServiceControl] Service restarted successfully.");
+            ServiceResult { success: true, error: None, name: Some(name) }
+        } else {
+            eprintln!("[ServiceControl] Service failed to restart.");
+            ServiceResult { success: false, error: Some("Le service n'a pas pu redémarrer.".into()), name: Some(name) }
         }
-
-        ServiceResult { success: true, error: None, name: Some(name) }
     } else {
         // If stopped, just start it
         start_service_inner().await
